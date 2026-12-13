@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Private HTTPS nodes are supported through user-installed CAs. WebView still
+     verifies certificate chains; this file only expands the trusted anchors and
+     never disables TLS verification. Cleartext stays refused everywhere. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

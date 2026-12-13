@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WebrPi</string>
+
+    <!-- Session notifications (system notification shade) -->
+    <string name="session_channel_name">会话通知</string>
+    <string name="session_channel_description">当前节点上有会话完成、中断或等待你处理时提醒</string>
+    <string name="session_finished_title">任务完成</string>
+    <string name="session_finished_text">%1$s</string>
+    <string name="session_interrupted_title">任务中断</string>
+    <string name="session_interrupted_text">%1$s</string>
+    <string name="session_waiting_title">等待你的处理</string>
+    <string name="session_waiting_text">%1$s</string>
+    <string name="session_ongoing_name">后台会话监听</string>
+    <string name="session_notification_permission">允许通知后，会话完成或中断时会像短信一样提醒你。</string>
+    <string name="session_notification_denied">通知未开启，会话完成时不会提醒。可在系统设置中为 WebrPi 开启通知。</string>
+    <style name="AppThemeBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/shell_accent</item>
+        <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
+        <item name="android:statusBarColor">@color/shell_background</item>
+        <item name="android:navigationBarColor">#333333</item>
+        <item name="android:windowBackground">@color/shell_background</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+    <style name="AppTheme" parent="AppThemeBase" />
+</resources>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shell's colours are the page's own palette, so the native toolbar
+     reads as the top strip of the site rather than a browser bar bolted on.
+     Values mirror the light and dark root blocks of the deployed CSS. -->
+<resources>
+    <!-- Toolbar, status bar and navigation bar: same as the page's background fill. -->
+    <color name="shell_background">#FDFDFC</color>
+    <!-- Shown while the page is still blank. -->
+    <color name="page_background">#FDFDFC</color>
+    <color name="shell_text">#292927</color>
+    <color name="shell_muted">#73736E</color>
+    <color name="shell_line">#E7E7E3</color>
+    <!-- Rows, inputs and pressed states: the page's soft and hover fills. -->
+    <color name="shell_soft">#F7F7F5</color>
+    <color name="shell_hover">#E9E9E6</color>
+    <!-- Kept for the progress bar and dialogs. -->
+    <color name="shell_accent">#30302E</color>
+    <!-- Site status: the page's green for a live connection, the amber it
+         uses for a lost one, and its muted grey while the answer is pending. -->
+    <color name="status_online">#218147</color>
+    <color name="status_offline">#C48719</color>
+    <color name="status_checking">#A9A9A3</color>
+    <!-- Destructive actions: the page's danger fill. -->
+    <color name="danger">#BD2D26</color>
+    <!-- Scrim behind the bottom sheets: the page's #11131855. -->
+    <color name="scrim">#55111318</color>
+    <bool name="light_system_bars">true</bool>
+</resources>
