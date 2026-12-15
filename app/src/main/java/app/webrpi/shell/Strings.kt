@@ -77,6 +77,15 @@ object Strings {
         "watch_under_minute" to "不到 1 分钟",
         "watch_minutes" to "%d 分钟",
         "watch_hours" to "%d 小时",
+        "settings_signin" to "登录",
+        "remember_password" to "记住此站密码并自动登录",
+        "signin_title" to "登录到「%s」",
+        "signin_hint" to "输入站点密码；密码保险箱可以直接填充",
+        "signin_remember" to "记住并登录",
+        "signin_once" to "仅本次登录",
+        "signin_button" to "登录",
+        "signin_failed" to "登录失败，请检查密码",
+        "signin_saved" to "已记住，下次自动登录",
     )
     private val en = mapOf(
         "app_name" to "WebrPi",
@@ -142,6 +151,15 @@ object Strings {
         "watch_under_minute" to "under a minute",
         "watch_minutes" to "%d minutes",
         "watch_hours" to "%d hours",
+        "settings_signin" to "Sign-in",
+        "remember_password" to "Remember this site's password and sign in automatically",
+        "signin_title" to "Sign in to %s",
+        "signin_hint" to "Enter the site password; the system password vault can fill it",
+        "signin_remember" to "Remember and sign in",
+        "signin_once" to "Just this time",
+        "signin_button" to "Sign in",
+        "signin_failed" to "Sign-in failed — check the password",
+        "signin_saved" to "Remembered — you'll be signed in automatically next time",
     )
 
     operator fun get(language: String, key: String): String =
