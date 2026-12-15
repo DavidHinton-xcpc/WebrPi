@@ -2,8 +2,8 @@ package app.webrpi.shell
 
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.Switch
-import android.content.res.ColorStateList
+import android.widget.CompoundButton
+import android.graphics.drawable.GradientDrawable
 
 /**
  * Settings: the language, and the site list. Nothing else lives here, the
@@ -54,24 +54,50 @@ class SettingsSheet(host: SheetHost, private val forms: SiteForms) : Sheet(host)
      * the row's click can stay empty. Turning it on without a stored
      * password asks for one; turning it off forgets.
      */
-    private fun rememberSwitch(origin: String): Switch = Switch(context).apply {
-        isChecked = host.passwords.remember(origin)
-        thumbTintList = ColorStateList.valueOf(Style.color(context, R.color.shell_accent))
-        setOnCheckedChangeListener { _, checked -> toggleRemember(origin, checked) }
-        layoutParams = LinearLayout.LayoutParams(Style.dp(context, 40), Style.dp(context, 24)).apply { marginEnd = Style.dp(context, 8) }
-    }
+    private fun rememberSwitch(origin: String): CompoundButton = object : CompoundButton(context) {
+        private val track = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE }
+        private val thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+        private var checkedState = host.passwords.remember(origin)
 
-    /** Flips remembering; turning it on without a password asks for one. */
-    private fun toggleRemember(origin: String, checked: Boolean) {
-        if (checked && !host.passwords.has(origin)) {
-            host.closeSheets { host.requestSignIn(store = true) }
-            return
+        init {
+            buttonDrawable = null
+            isClickable = true
+            isFocusable = true
+            contentDescription = t("remember_password")
+            isChecked = checkedState
+            paintIt()
+            setOnClickListener { toggle() }
         }
-        if (!checked && !host.passwords.remember(origin, false)) {
-            host.storageFailed()
-            return
+
+        override fun toggle() {
+            val next = !checkedState
+            if (next && !host.passwords.has(origin)) {
+                host.closeSheets { host.requestSignIn(store = true) }
+                return
+            }
+            if (next != checkedState) {
+                checkedState = next
+                isChecked = next
+                paintIt()
+                if (!host.passwords.remember(origin, next)) host.storageFailed() else host.toolbarChanged()
+            }
         }
-        host.toolbarChanged()
+
+        private fun paintIt() {
+            background = track.apply {
+                cornerRadius = Style.dp(context, 12).toFloat()
+                setColor(Style.color(context, if (checkedState) R.color.shell_accent else R.color.shell_soft))
+                setStroke(Style.dp(context, 1).coerceAtLeast(1), Style.color(context, R.color.shell_line))
+            }
+            thumb.setColor(Style.color(context, if (checkedState) R.color.shell_background else R.color.shell_accent))
+            thumb.setSize(Style.dp(context, 18), Style.dp(context, 18))
+            val pad = Style.dp(context, 3)
+            val travel = Style.dp(context, 20)
+            setCompoundDrawables(if (checkedState) null else thumb, null, if (checkedState) thumb else null, null)
+            setPadding(if (checkedState) pad + travel else pad, pad, if (checkedState) pad else pad + travel, pad)
+        }
+    }.apply {
+        layoutParams = LinearLayout.LayoutParams(Style.dp(context, 46), Style.dp(context, 26)).apply { marginEnd = Style.dp(context, 8) }
     }
 
     /**

@@ -69,8 +69,12 @@ object AutoLogin {
             ?.substringAfter("rpi_web_session=")
             ?.substringBefore(';')
 
-    /** Where the sign-in stands on [origin], or null when it cannot be asked. */
-    fun status(origin: String): Status? {
+    /**
+     * Where the sign-in stands on [origin], or null when it cannot be asked.
+     * The WebView's cookie must be passed in: a check without it always says
+     * "not authenticated", even when the site has already signed us in.
+     */
+    fun status(origin: String, cookie: String? = null): Status? {
         val target = origin.trimEnd('/')
         val connection = try {
             (URL(target + PATH).openConnection() as HttpURLConnection).apply {
@@ -79,6 +83,7 @@ object AutoLogin {
                 instanceFollowRedirects = false
                 setRequestProperty("accept", "application/json")
                 setRequestProperty("x-rpi-web", "1")
+                if (!cookie.isNullOrBlank()) setRequestProperty("cookie", cookie)
                 requestMethod = "GET"
             }
         } catch (_: IOException) {

@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ClipData
@@ -269,7 +270,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     private val popups = mutableSetOf<WebView>()
     private val preferences by lazy { getSharedPreferences(SiteStore.PREFERENCES, MODE_PRIVATE) }
     private var backCallback: OnBackInvokedCallback? = null
-    private val dialogs = mutableSetOf<AlertDialog>()
+    private val dialogs = mutableSetOf<Dialog>()
     /** Sheets are dialogs with their own windows; at most one is open at a time. */
     private var sheet: BottomSheet? = null
     private var onSheetClosed: (() -> Unit)? = null
@@ -463,7 +464,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         lastSignInAttempt = System.currentTimeMillis()
         signingIn = true
         Thread {
-            val status = AutoLogin.status(target)
+            val status = AutoLogin.status(target, webViewCookie(target))
             if (!AutoLogin.needsLogin(status)) {
                 signingIn = false
                 return@Thread
@@ -499,35 +500,20 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     /** Signs in with a typed password; when [store] it is remembered too. */
     private fun showSignInDialog(store: Boolean) {
         val target = origin ?: return
-        val edit = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            // The system password vault fills native fields, not WebView ones.
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-            setAutofillHints("password")
-            hint = t("signin_hint")
-            setPadding(dp(24), dp(12), dp(24), dp(12))
-        }
-        val builder = AlertDialog.Builder(this)
-            .setTitle(t("signin_title", Uri.parse(target).host ?: target))
-            .setView(edit)
-            .setNegativeButton(t("cancel"), null)
-        if (store) {
-            builder.setNeutralButton(t("signin_once")) { _, _ -> signInWith(target, edit.text.toString(), store = false) }
-            builder.setPositiveButton(t("signin_remember")) { _, _ ->
-                val password = edit.text.toString()
-                if (password.isEmpty()) return@setPositiveButton
+        if (dialogs.any { it is SignInDialog && it.isShowing }) return
+        val dialog = SignInDialog(this, target, store,
+            onSubmit = { password, remember -> signInWith(target, password, store = remember) },
+            onStore = { password ->
                 if (!passwordsStore.save(target, password)) {
                     Toast.makeText(this, t("storage_error"), Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                signInWith(target, password, store = true)
-            }
-        } else {
-            builder.setPositiveButton(t("signin_button")) { _, _ -> signInWith(target, edit.text.toString(), store = false) }
-        }
-        val dialog = builder.show()
+                    false
+                } else true
+            },
+        )
         dialogs.add(dialog)
-        tintDialog(dialog)
+        dialog.setOnDismissListener { dialogs.remove(dialog) }
+        dialog.show()
+        dialog.window?.let(::tintDialogWindow)
     }
 
     /** Posts the password; on success the page reloads signed in. */
@@ -546,6 +532,10 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
             }
         }.start()
     }
+
+    /** The WebView's cookies for the active site, for the shell's auth check. */
+    private fun webViewCookie(target: String): String? =
+        CookieManager.getInstance().getCookie(target)?.takeIf { it.contains("rpi_web_session=") }
 
     /** Asks the active site whether it answers, then colours the status dot. */
     private fun refreshStatus() {
@@ -790,13 +780,14 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         if (view is ViewGroup) for (i in 0 until view.childCount) tintLegacy(view.getChildAt(i))
     }
 
-    private fun tintDialog(dialog: AlertDialog) {
-        dialog.window?.let { window ->
-            window.decorView.background?.mutate()?.setTint(bg)
-            window.statusBarColor = bg
-            window.navigationBarColor = bg
-            tintLegacy(window.decorView)
-        }
+    private fun tintDialog(dialog: Dialog) {
+        dialog.window?.let(::tintDialogWindow)
+    }
+
+    private fun tintDialogWindow(window: android.view.Window) {
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        tintLegacy(window.decorView)
     }
 
     private fun showDialog(dialog: AlertDialog) {

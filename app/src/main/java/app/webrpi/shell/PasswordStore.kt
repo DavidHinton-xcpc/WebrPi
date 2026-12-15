@@ -24,11 +24,16 @@ class PasswordStore(context: Context) {
     private val preferences =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
-    private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    private val keyStore: KeyStore? = try {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    } catch (_: Exception) {
+        null
+    }
 
     /** The one key for every site: a per-site key would be a per-site entry. */
-    private fun key(): SecretKey {
-        keyStore.getKey(KEY_ALIAS, null)?.let { return it as SecretKey }
+    private fun key(): SecretKey? {
+        val store = keyStore ?: return null
+        store.getKey(KEY_ALIAS, null)?.let { return it as SecretKey }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(
@@ -40,7 +45,7 @@ class PasswordStore(context: Context) {
                 .setKeySize(256)
                 .build(),
         )
-        return generator.generateKey()
+        return try { generator.generateKey() } catch (_: Exception) { null }
     }
 
     fun has(origin: String): Boolean = remember(origin) && preferences.getString(blobKey(origin), null) != null
@@ -48,7 +53,8 @@ class PasswordStore(context: Context) {
     /** Saves [password] for [origin] and turns remembering on. */
     fun save(origin: String, password: String): Boolean {
         if (password.isEmpty()) return false
-        val sealed = seal(key(), password)
+        val secretKey = key() ?: return false
+        val sealed = seal(secretKey, password)
         return preferences.edit()
             .putString(blobKey(origin), sealed)
             .putBoolean(rememberKey(origin), true)
@@ -59,7 +65,8 @@ class PasswordStore(context: Context) {
     fun password(origin: String): String? {
         if (!remember(origin)) return null
         val sealed = preferences.getString(blobKey(origin), null) ?: return null
-        return unseal(key(), sealed)
+        val secretKey = key() ?: return null
+        return try { unseal(secretKey, sealed) } catch (_: Exception) { null }
     }
 
     /** Turns remembering on or off; off forgets the password itself. */
