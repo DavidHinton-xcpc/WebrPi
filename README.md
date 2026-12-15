@@ -38,7 +38,7 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
 - Site bookmarks are stored only in app-private `SharedPreferences`.
 - With remembered sign-in enabled, the password is sealed with AES-256/GCM under an Android Keystore key; it never sits as plain text and is removed with the app data. Remembering is opt-in and per site, and can be switched off at any time.
 - The WebView has two narrow, one-way bridges: the page may ask the shell to sign in (recall only), and the shell may toggle full screen. No data flows into the page.
-- No embedded private CA or domain-pinned operator address is shipped.
+- Every HTTPS node is verified against system CAs, user-installed CAs, and the bundled self-signed gateway CA; no domain is pinned or restricted. Cleartext is refused.
 
 ## Build-time site suggestions
 

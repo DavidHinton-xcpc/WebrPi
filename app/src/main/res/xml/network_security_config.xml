@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Private HTTPS nodes are supported through user-installed CAs. WebView still
-     verifies certificate chains; this file only expands the trusted anchors and
-     never disables TLS verification. Cleartext stays refused everywhere. -->
+<!-- Open certificate policy by design: every HTTPS node is verified against
+     system CAs, user-installed CAs, and the bundled self-signed gateway CA.
+     No domain is restricted or pinned; WebView still verifies the chain, and
+     cleartext stays refused everywhere. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
             <certificates src="user" />
+            <certificates src="@raw/rpi_gateway_ca" />
         </trust-anchors>
     </base-config>
 </network-security-config>
