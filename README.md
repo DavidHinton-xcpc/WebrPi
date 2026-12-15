@@ -17,6 +17,7 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
 - Trusts user-installed CAs for private HTTPS nodes without disabling WebView chain verification.
 - Keeps cleartext traffic disabled and rejects mixed content.
 - Handles Android Back, refresh, retry, IME/system-bar insets and the system document picker.
+- Can remember one site's sign-in password (opt-in) and sign in on its own whenever the site's session runs out, so the OS secure keyboard — which the system password vault cannot fill — never comes up again.
 - Reports finished, interrupted, or waiting sessions via Android notifications.
 - Follows Android day/night mode for native chrome.
 - Sends off-origin HTTP/HTTPS links to the system browser after explicit confirmation; it does not open them inside the WebView.
@@ -33,8 +34,10 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
 - Connections to rpi-web nodes require HTTPS.
 - Main-frame TLS errors fail closed.
 - Cleartext traffic is refused in `network_security_config.xml`.
-- No JavaScript bridge, broad storage permission, third-party cookies, file URL access or app-managed downloads.
+- No broad storage permission, third-party cookies, file URL access or app-managed downloads.
 - Site bookmarks are stored only in app-private `SharedPreferences`.
+- With remembered sign-in enabled, the password is sealed with AES-256/GCM under an Android Keystore key; it never sits as plain text and is removed with the app data. Remembering is opt-in and per site, and can be switched off at any time.
+- The WebView has two narrow, one-way bridges: the page may ask the shell to sign in (recall only), and the shell may toggle full screen. No data flows into the page.
 - No embedded private CA or domain-pinned operator address is shipped.
 
 ## Build-time site suggestions

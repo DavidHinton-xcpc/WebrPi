@@ -35,6 +35,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.text.InputType
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -220,6 +221,35 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         })();
     """.trimIndent()
 
+    // The sign-in page re-appears when the site's session expires (12h by
+    // default) or the WebView loses its cookie, long after this page loaded.
+    // A MutationObserver sees it appear and asks the shell to sign in with a
+    // remembered password, so the secure keyboard never comes up again.
+    private val WEBVIEW_AUTOSIGN_JS = """
+        (function () {
+          if (window.__rpiAutoSign) return;
+          window.__rpiAutoSign = true;
+          var fired = false;
+          var loginVisible = function () {
+            return !!(document.querySelector('.login-screen') &&
+                     document.querySelector('.login-form') &&
+                     !document.querySelector('.login-checking'));
+          };
+          var check = function () {
+            if (fired) return;
+            if (loginVisible() && window.RpiNativeSignIn && window.RpiNativeSignIn.requestSignIn) {
+              fired = true;
+              window.RpiNativeSignIn.requestSignIn();
+            }
+          };
+          check();
+          setTimeout(check, 1500);
+          new MutationObserver(check).observe(document.body || document.documentElement, {
+            childList: true, subtree: true, attributes: true
+          });
+        })();
+    """.trimIndent()
+
     private lateinit var root: LinearLayout
     private lateinit var content: FrameLayout
     private lateinit var progress: ProgressBar
@@ -229,6 +259,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     private lateinit var toolbarView: Toolbar
     private lateinit var siteStore: SiteStore
     private lateinit var siteForms: SiteForms
+    private lateinit var passwordsStore: PasswordStore
     private var web: WebView? = null
     private var immersiveMode = false
     /** The site's origin, or null while the user has no site yet. */
@@ -248,6 +279,9 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     /** Session to open once the page has loaded, set by a notification tap. */
     private var pendingSession: String? = null
+    /** Guards the sign-in thread: one attempt at a time, with a cooldown. */
+    private var signingIn = false
+    private var lastSignInAttempt = 0L
     private val bg get() = getColor(R.color.shell_background)
     private val textColor get() = getColor(R.color.shell_text)
 
@@ -256,6 +290,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         installCrashReport()
         siteStore = SiteStore(this)
         siteForms = SiteForms(this)
+        passwordsStore = PasswordStore(this)
         ShellLanguage.set(siteStore.storedLanguage() ?: ShellLanguage.current)
         // The build's suggestion is only a first-run default: once the user
         // has sites of their own, the list and the stored choice decide.
@@ -385,6 +420,14 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
                     runOnUiThread { applyImmersiveMode(enabled) }
                 }
             }, "RpiNativeImmersive")
+            // The page asks for a sign-in (its session expired); the shell
+            // answers with a remembered password when it holds one.
+            addJavascriptInterface(object {
+                @android.webkit.JavascriptInterface
+                fun requestSignIn() {
+                    runOnUiThread { maybeSignIn() }
+                }
+            }, "RpiNativeSignIn")
             setDownloadListener { url, _, _, _, _ ->
                 if (this === web) confirmExternal(url)
             }
@@ -402,9 +445,106 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
             emptyPanel.visibility = View.VISIBLE
             return
         }
+        maybeSignIn()
         val restored = saved?.let { web?.restoreState(it) }
         if (restored == null || !OriginPolicy.isInternal(web?.url ?: "", site)) web?.loadUrl("$site/")
         refreshStatus()
+    }
+
+    /**
+     * Asks the active site where its sign-in stands and, when a password is
+     * remembered, signs in before the page's own check lands. On a first run
+     * (or after the remembered password is refused) the shell shows its own
+     * sign-in dialog, whose field the system password vault can fill.
+     */
+    private fun maybeSignIn() {
+        val target = origin ?: return
+        if (signingIn || System.currentTimeMillis() - lastSignInAttempt < SIGN_IN_COOLDOWN_MS) return
+        lastSignInAttempt = System.currentTimeMillis()
+        signingIn = true
+        Thread {
+            val status = AutoLogin.status(target)
+            if (!AutoLogin.needsLogin(status)) {
+                signingIn = false
+                return@Thread
+            }
+            val remembered = passwordsStore.password(target)
+            when {
+                remembered != null -> {
+                    val cookie = AutoLogin.login(target, remembered)
+                    if (cookie != null) {
+                        applySessionCookie(target, cookie)
+                        runOnUiThread { reload() }
+                    } else {
+                        // The stored password no longer matches: drop it, then ask.
+                        passwordsStore.remove(target)
+                        runOnUiThread {
+                            Toast.makeText(this, t("signin_failed"), Toast.LENGTH_LONG).show()
+                            showSignInDialog(store = true)
+                        }
+                    }
+                }
+                else -> runOnUiThread { showSignInDialog(store = true) }
+            }
+            signingIn = false
+        }.start()
+    }
+
+    /** Hands the signed-in session cookie to the WebView's cookie store. */
+    private fun applySessionCookie(target: String, cookie: String) {
+        CookieManager.getInstance().setCookie(target, "rpi_web_session=$cookie; Path=/")
+        CookieManager.getInstance().flush()
+    }
+
+    /** Signs in with a typed password; when [store] it is remembered too. */
+    private fun showSignInDialog(store: Boolean) {
+        val target = origin ?: return
+        val edit = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            // The system password vault fills native fields, not WebView ones.
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+            setAutofillHints("password")
+            hint = t("signin_hint")
+            setPadding(dp(24), dp(12), dp(24), dp(12))
+        }
+        val builder = AlertDialog.Builder(this)
+            .setTitle(t("signin_title", Uri.parse(target).host ?: target))
+            .setView(edit)
+            .setNegativeButton(t("cancel"), null)
+        if (store) {
+            builder.setNeutralButton(t("signin_once")) { _, _ -> signInWith(target, edit.text.toString(), store = false) }
+            builder.setPositiveButton(t("signin_remember")) { _, _ ->
+                val password = edit.text.toString()
+                if (password.isEmpty()) return@setPositiveButton
+                if (!passwordsStore.save(target, password)) {
+                    Toast.makeText(this, t("storage_error"), Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                signInWith(target, password, store = true)
+            }
+        } else {
+            builder.setPositiveButton(t("signin_button")) { _, _ -> signInWith(target, edit.text.toString(), store = false) }
+        }
+        val dialog = builder.show()
+        dialogs.add(dialog)
+        tintDialog(dialog)
+    }
+
+    /** Posts the password; on success the page reloads signed in. */
+    private fun signInWith(target: String, password: String, store: Boolean) {
+        if (password.isEmpty()) return
+        Thread {
+            val cookie = AutoLogin.login(target, password)
+            runOnUiThread {
+                if (cookie == null) {
+                    Toast.makeText(this, t("signin_failed"), Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                applySessionCookie(target, cookie)
+                if (store) Toast.makeText(this, t("signin_saved"), Toast.LENGTH_SHORT).show()
+                reload()
+            }
+        }.start()
     }
 
     /** Asks the active site whether it answers, then colours the status dot. */
@@ -449,6 +589,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
             view.evaluateJavascript(WEBVIEW_UI_FIX_CSS, null)
             view.evaluateJavascript(WEBVIEW_IMMERSIVE_BRIDGE_JS, null)
             view.evaluateJavascript(WEBVIEW_NETERR_RECOVERY_JS, null)
+            view.evaluateJavascript(WEBVIEW_AUTOSIGN_JS, null)
             openPendingSession(view)
             CookieManager.getInstance().flush()
             refreshStatus()
@@ -686,6 +827,12 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
 
     override val store: SiteStore get() = siteStore
 
+    override val activeOrigin: String? get() = origin
+
+    override val passwords: PasswordStore get() = passwordsStore
+
+    override fun requestSignIn(store: Boolean) = showSignInDialog(store = store)
+
     override fun sheetContext(): Context = this
 
     override fun showSheet(body: View, onDismissed: (() -> Unit)?) {
@@ -870,6 +1017,9 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         super.onResume()
         web?.onResume()
         refreshStatus()
+        // Re-opening the app after the site's session expired is the common
+        // case: ask once, sign in with the remembered password if it holds.
+        maybeSignIn()
         requestNotificationPermission()
     }
 
@@ -954,6 +1104,8 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         private const val CRASH_LOG = "crashlog.txt"
         /** How long a site's probe result may be reused. */
         private const val PROBE_FRESH_MS = 5_000L
+        /** Two sign-in attempts may not crowd each other (seconds). */
+        private const val SIGN_IN_COOLDOWN_MS = 5_000L
         private const val NOTIFICATION_REQUEST = 702
         private const val NOTIFICATION_ASKED = "notification_asked"
         private const val NOTIFICATION_REMINDER = "notification_reminder"
