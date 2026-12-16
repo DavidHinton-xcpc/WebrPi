@@ -43,11 +43,24 @@ object OriginPolicy {
      * The cloud-forwarded local node uses a strict `/local` prefix; all other
      * origins keep comparing scheme+host+port only (path is irrelevant for a
      * site served at its origin root).
+     *
+     * The trusted value must itself be an origin (or an origin plus `/local`):
+     * a path, query, fragment or credentials in it would make the prefix check
+     * mean something other than what it says, so it trusts nothing.
      */
     fun isInternal(raw: String, trustedOrigin: String): Boolean {
         val parsed = uri(raw) ?: return false
-        if (origin(parsed) != origin(URI(trustedOrigin))) return false
-        if (!trustedOrigin.endsWith("/local")) return true
+        val trusted = try {
+            URI(trustedOrigin)
+        } catch (_: Exception) {
+            return false
+        }
+        if (trusted.host == null || trusted.rawUserInfo != null || trusted.rawQuery != null || trusted.rawFragment != null) return false
+        if (!trusted.scheme.equals("https", ignoreCase = true)) return false
+        val local = trusted.rawPath == "/local" || trusted.rawPath == "/local/"
+        if (trusted.rawPath !in listOf("", "/", "/local", "/local/")) return false
+        if (origin(parsed) != origin(trusted)) return false
+        if (!local) return true
         return parsed.rawPath == "/local" || parsed.rawPath == "/local/" || parsed.rawPath.startsWith("/local/")
     }
 }

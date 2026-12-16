@@ -35,6 +35,8 @@ enum class LineIcon(val points: FloatArray, val counts: IntArray) {
     PLUS(floatArrayOf(5f, 12f, 19f, 12f, 12f, 5f, 12f, 19f), intArrayOf(2, 2)),
     /** lucide `check`. */
     CHECK(floatArrayOf(20f, 6f, 9.1f, 16.9f, 8.92f, 16.92f, 4f, 12f), intArrayOf(4)),
+    /** lucide `download`: an arrow into a tray. */
+    DOWNLOAD(floatArrayOf(21f, 15f, 21f, 19f, 20.85f, 19.77f, 20.41f, 20.41f, 19.77f, 20.85f, 19f, 21f, 5f, 21f, 4.23f, 20.85f, 3.59f, 20.41f, 3.15f, 19.77f, 3f, 19f, 3f, 15f, 7f, 10f, 12f, 15f, 17f, 10f, 12f, 15f, 12f, 3f), intArrayOf(12, 3, 2)),
 }
 
 /** A line icon drawn from [LineIcon] points, stroked in one colour. */

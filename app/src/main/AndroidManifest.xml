@@ -34,5 +34,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Serves finished downloads from app-private storage to the app the
+             user picks to open or share them. Not exported: access is granted
+             per URI by the shell. -->
+        <provider
+            android:name=".DownloadProvider"
+            android:authorities="${applicationId}.downloads"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

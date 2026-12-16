@@ -14,6 +14,17 @@
     <string name="session_ongoing_name">后台会话监听</string>
     <string name="session_notification_permission">允许通知后，会话完成或中断时会像短信一样提醒你。</string>
     <string name="session_notification_denied">通知未开启，会话完成时不会提醒。可在系统设置中为 WebrPi 开启通知。</string>
+
+    <!-- Download notifications (system notification shade) -->
+    <string name="download_channel_name">文件下载</string>
+    <string name="download_channel_description">站点附件下载的进度和结果</string>
+    <string name="download_running">正在下载</string>
+    <string name="download_progress">%1$s / %2$s</string>
+    <string name="download_progress_unknown">已下载 %1$s</string>
+    <string name="download_done">已完成 · %1$s</string>
+    <string name="download_failed_text">下载失败：%1$s</string>
+    <string name="download_open">打开</string>
+    <string name="download_share">分享</string>
     <style name="AppThemeBase" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">@color/shell_accent</item>

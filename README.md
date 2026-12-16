@@ -21,6 +21,7 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
 - Reports finished, interrupted, or waiting sessions via Android notifications.
 - Follows Android day/night mode for native chrome.
 - Sends off-origin HTTP/HTTPS links to the system browser after explicit confirmation; it does not open them inside the WebView.
+- Downloads attachments from the connected site inside the app: the shell fetches the file with the WebView's session cookie, shows progress in the download list and in a notification, and opens or shares the saved file. Off-origin downloads keep the browser confirmation.
 
 ## What it is not
 
@@ -34,7 +35,7 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
 - Connections to rpi-web nodes require HTTPS.
 - Main-frame TLS errors fail closed.
 - Cleartext traffic is refused in `network_security_config.xml`.
-- No broad storage permission, third-party cookies, file URL access or app-managed downloads.
+- No broad storage permission, third-party cookies, file URL access or public-storage writes. Downloads stay in app-private storage and reach other apps only through a non-exported content provider that grants read access per URI.
 - Site bookmarks are stored only in app-private `SharedPreferences`.
 - With remembered sign-in enabled, the password is sealed with AES-256/GCM under an Android Keystore key; it never sits as plain text and is removed with the app data. Remembering is opt-in and per site, and can be switched off at any time.
 - The WebView has two narrow, one-way bridges: the page may ask the shell to sign in (recall only), and the shell may toggle full screen. No data flows into the page.

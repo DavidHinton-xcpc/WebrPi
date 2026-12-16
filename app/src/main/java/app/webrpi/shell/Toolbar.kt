@@ -11,6 +11,7 @@ interface ToolbarActions {
     fun openSiteMenu()
     fun openSettings()
     fun refresh()
+    fun openDownloads()
 }
 
 /** Whether the active site answers. */
@@ -31,6 +32,7 @@ class Toolbar(context: Context, private val store: SiteStore, private val action
     private val name = Style.text(context, "", 15f, Style.color(context, R.color.shell_text), weight = Style.Weight.MEDIUM)
     private val site = LinearLayout(context)
     private val refreshIcon: ImageView
+    private val downloadsIcon: ImageView
     private val settingsIcon: ImageView
     private var status: SiteStatus? = null
 
@@ -64,13 +66,16 @@ class Toolbar(context: Context, private val store: SiteStore, private val action
         addView(site)
 
         refreshIcon = Style.iconButton(context, LineIcon.REFRESH, Strings[ShellLanguage.current, "refresh"])
+        downloadsIcon = Style.iconButton(context, LineIcon.DOWNLOAD, Strings[ShellLanguage.current, "downloads"])
         settingsIcon = Style.iconButton(context, LineIcon.SETTINGS, Strings[ShellLanguage.current, "settings"])
         refreshIcon.setOnClickListener {
             actions.refresh()
             spinRefresh()
         }
+        downloadsIcon.setOnClickListener { actions.openDownloads() }
         settingsIcon.setOnClickListener { actions.openSettings() }
         addView(refreshIcon)
+        addView(downloadsIcon)
         addView(settingsIcon)
         render()
     }
@@ -100,6 +105,7 @@ class Toolbar(context: Context, private val store: SiteStore, private val action
         name.text = siteInfo?.label ?: Strings[ShellLanguage.current, "site_none"]
         site.contentDescription = Strings[ShellLanguage.current, "site_switch"]
         refreshIcon.contentDescription = Strings[ShellLanguage.current, "refresh"]
+        downloadsIcon.contentDescription = Strings[ShellLanguage.current, "downloads"]
         settingsIcon.contentDescription = Strings[ShellLanguage.current, "settings"]
         applyStatus(status)
     }

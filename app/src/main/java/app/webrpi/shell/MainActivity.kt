@@ -47,7 +47,7 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 
-class MainActivity : Activity(), ToolbarActions, SheetHost {
+class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     // Some Android WebViews (older Chromium) cannot resolve CSS custom
     // properties (var(--x)) or color-mix(). The front end uses those for
     // border-color, so when they fail the border falls back to currentColor
@@ -274,6 +274,8 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     /** Sheets are dialogs with their own windows; at most one is open at a time. */
     private var sheet: BottomSheet? = null
     private var onSheetClosed: (() -> Unit)? = null
+    /** The open sheet's own cleanup, run however the sheet closes. */
+    private var sheetCleanup: (() -> Unit)? = null
     /** The latest probe result of a site, by origin, with when it was taken. */
     private val siteUp = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
     private val probePool = java.util.concurrent.Executors.newFixedThreadPool(3)
@@ -297,6 +299,10 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         // has sites of their own, the list and the stored choice decide.
         origin = siteStore.selectedOrigin()
         pendingSession = sessionExtra(intent)
+        if (intent?.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_DOWNLOADS)
+            mainHandler.post { openDownloadsSheet() }
+        }
         buildLayout()
         applySystemTheme()
         createWebView(state?.takeIf { it.getString("origin") == origin }?.getBundle("web"))
@@ -429,8 +435,8 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
                     runOnUiThread { maybeSignIn() }
                 }
             }, "RpiNativeSignIn")
-            setDownloadListener { url, _, _, _, _ ->
-                if (this === web) confirmExternal(url)
+            setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
+                if (this === web) handleDownload(url, userAgent, contentDisposition, mimeType, contentLength)
             }
         }
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -797,6 +803,71 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         tintDialog(dialog)
     }
 
+    /**
+     * A download the WebView cannot render itself. The page's attachment
+     * links point at the trusted site; those are fetched by the shell with
+     * the WebView's session cookie. Anything else — another origin, a
+     * `blob:` URL the system cannot reach — keeps the old behaviour, so a
+     * link can never pull the shell's cookie off the site.
+     */
+    private fun handleDownload(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        contentLength: Long,
+    ) {
+        if (url.startsWith("blob:", ignoreCase = true)) return
+        val trusted = origin
+        if (trusted == null || !OriginPolicy.isInternal(url, trusted)) {
+            confirmExternal(url)
+            return
+        }
+        val entry = Downloads.of(this).enqueue(url, userAgent, contentDisposition, mimeType, contentLength, trusted)
+        if (entry == null) {
+            confirmExternal(url)
+            return
+        }
+        Toast.makeText(this, t("download_started", entry.name), Toast.LENGTH_SHORT).show()
+    }
+
+    /** Opens a finished download in whatever app handles its type. */
+    override fun open(entry: DownloadEntry) {
+        val downloads = Downloads.of(this)
+        if (downloads.fileFor(entry.id) == null) {
+            Toast.makeText(this, t("download_error_interrupted"), Toast.LENGTH_LONG).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(downloads.uriFor(entry.id), downloads.mimeType(entry.id))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, t("download_no_viewer"), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Hands a finished download to the system share sheet. */
+    override fun share(entry: DownloadEntry) {
+        val downloads = Downloads.of(this)
+        if (downloads.fileFor(entry.id) == null) {
+            Toast.makeText(this, t("download_error_interrupted"), Toast.LENGTH_LONG).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = downloads.mimeType(entry.id)
+            putExtra(Intent.EXTRA_STREAM, downloads.uriFor(entry.id))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivity(Intent.createChooser(intent, null))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, t("download_no_viewer"), Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun confirmExternal(url: String) {
         if (!OriginPolicy.isBrowserLink(url)) {
             Toast.makeText(this, t("unsupported_link"), Toast.LENGTH_LONG).show()
@@ -834,12 +905,19 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         (body.parent as? android.view.ViewGroup)?.removeView(body)
         val dialog = BottomSheet(this)
         dialog.content(body)
+        // Two callbacks with different owners: the sheet's own cleanup must
+        // run however it closes, while the continuation belongs to whatever
+        // closed it (`closeSheets(onClosed = …)` replaces only that one).
+        sheetCleanup = onDismissed
         dialog.setOnDismissListener {
-            if (sheet === dialog) sheet = null
+            if (sheet === dialog) {
+                sheet = null
+                sheetCleanup?.also { sheetCleanup = null }?.invoke()
+            }
             onSheetClosed?.also { onSheetClosed = null }?.invoke()
         }
         sheet = dialog
-        onSheetClosed = onDismissed
+        onSheetClosed = null
         dialog.show()
     }
 
@@ -850,6 +928,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
             // Already out of the window: nothing will fire a callback, so the
             // caller's continuation is posted rather than lost.
             sheet = null
+            sheetCleanup?.also { sheetCleanup = null }?.invoke()
             onClosed?.let { mainHandler.post(it) }
             return
         }
@@ -935,6 +1014,9 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     override fun openSiteMenu() = SiteMenuSheet(this, siteForms).show()
     override fun openSettings() = SettingsSheet(this, siteForms).show()
     override fun refresh() = reload()
+    override fun openDownloads() = openDownloadsSheet()
+
+    private fun openDownloadsSheet() = DownloadsSheet(this, this).show()
 
     private fun t(key: String, vararg args: Any?): String = Strings.format(ShellLanguage.current, key, *args)
 
@@ -1024,6 +1106,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false)) openDownloadsSheet()
         sessionExtra(intent)?.let { id ->
             val current = origin
             if (current != null && web?.url != null && OriginPolicy.isInternal(web?.url ?: "", current)) openSession(id)
@@ -1080,6 +1163,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         if (Build.VERSION.SDK_INT >= 33) backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
         sheet?.dismiss()
         sheet = null
+        sheetCleanup?.also { sheetCleanup = null }?.invoke()
         dialogs.toList().forEach { it.dismiss() }
         probePool.shutdownNow()
         cancelFileCallback()
@@ -1102,6 +1186,8 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         private const val NOTIFICATION_REMINDER = "notification_reminder"
         /** Set on the launch intent to open a specific session. */
         const val EXTRA_OPEN_SESSION = "app.webrpi.shell.EXTRA_OPEN_SESSION"
+        /** Set on the launch intent from a download notification: opens the list. */
+        const val EXTRA_OPEN_DOWNLOADS = "app.webrpi.shell.EXTRA_OPEN_DOWNLOADS"
         private val SESSION_ID = Regex("[A-Za-z0-9_-]{1,128}")
     }
 }
