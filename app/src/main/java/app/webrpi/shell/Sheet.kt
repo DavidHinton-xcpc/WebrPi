@@ -12,10 +12,6 @@ import android.widget.LinearLayout
  */
 interface SheetHost {
     val store: SiteStore
-    /** The site the shell is connected to, or null before the first one. */
-    val activeOrigin: String?
-    /** The remembered sign-in passwords, sealed in the Keystore. */
-    val passwords: PasswordStore
     fun sheetContext(): Context
     fun showSheet(body: View, onDismissed: (() -> Unit)? = null)
     fun closeSheets(onClosed: (() -> Unit)? = null)
@@ -33,12 +29,6 @@ interface SheetHost {
     fun toolbarChanged()
     /** Reloads the page so it picks up a new language. */
     fun reloadPage()
-    /**
-     * Asks for the site's password in the shell's own dialog, which the
-     * system password vault can fill; when [store] the answer is remembered
-     * and later sign-ins are automatic.
-     */
-    fun requestSignIn(store: Boolean)
 }
 
 /**

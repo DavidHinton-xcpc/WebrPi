@@ -222,35 +222,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         })();
     """.trimIndent()
 
-    // The sign-in page re-appears when the site's session expires (12h by
-    // default) or the WebView loses its cookie, long after this page loaded.
-    // A MutationObserver sees it appear and asks the shell to sign in with a
-    // remembered password, so the secure keyboard never comes up again.
-    private val WEBVIEW_AUTOSIGN_JS = """
-        (function () {
-          if (window.__rpiAutoSign) return;
-          window.__rpiAutoSign = true;
-          var fired = false;
-          var loginVisible = function () {
-            return !!(document.querySelector('.login-screen') &&
-                     document.querySelector('.login-form') &&
-                     !document.querySelector('.login-checking'));
-          };
-          var check = function () {
-            if (fired) return;
-            if (loginVisible() && window.RpiNativeSignIn && window.RpiNativeSignIn.requestSignIn) {
-              fired = true;
-              window.RpiNativeSignIn.requestSignIn();
-            }
-          };
-          check();
-          setTimeout(check, 1500);
-          new MutationObserver(check).observe(document.body || document.documentElement, {
-            childList: true, subtree: true, attributes: true
-          });
-        })();
-    """.trimIndent()
-
     private lateinit var root: LinearLayout
     private lateinit var content: FrameLayout
     private lateinit var progress: ProgressBar
@@ -260,7 +231,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     private lateinit var toolbarView: Toolbar
     private lateinit var siteStore: SiteStore
     private lateinit var siteForms: SiteForms
-    private lateinit var passwordsStore: PasswordStore
     private var web: WebView? = null
     private var immersiveMode = false
     /** The site's origin, or null while the user has no site yet. */
@@ -282,9 +252,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     /** Session to open once the page has loaded, set by a notification tap. */
     private var pendingSession: String? = null
-    /** Guards the sign-in thread: one attempt at a time, with a cooldown. */
-    private var signingIn = false
-    private var lastSignInAttempt = 0L
     /** The settled download the toolbar has already announced. */
     private var lastDownloadMark = ""
     /** Lets the toolbar badge go when the activity is destroyed. */
@@ -297,7 +264,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         installCrashReport()
         siteStore = SiteStore(this)
         siteForms = SiteForms(this)
-        passwordsStore = PasswordStore(this)
         ShellLanguage.set(siteStore.storedLanguage() ?: ShellLanguage.current)
         // The build's suggestion is only a first-run default: once the user
         // has sites of their own, the list and the stored choice decide.
@@ -411,6 +377,11 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         }
         web = WebView(this).apply {
             setBackgroundColor(getColor(R.color.page_background))
+            // The sign-in page's password field (autocomplete="current-password")
+            // must stay visible to the system password manager. Never mark the
+            // WebView IMPORTANT_FOR_AUTOFILL_NO — that would hide the field from
+            // Android's autofill framework and break password-manager fill.
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -432,14 +403,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
                     runOnUiThread { applyImmersiveMode(enabled) }
                 }
             }, "RpiNativeImmersive")
-            // The page asks for a sign-in (its session expired); the shell
-            // answers with a remembered password when it holds one.
-            addJavascriptInterface(object {
-                @android.webkit.JavascriptInterface
-                fun requestSignIn() {
-                    runOnUiThread { maybeSignIn() }
-                }
-            }, "RpiNativeSignIn")
             setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
                 if (this === web) handleDownload(url, userAgent, contentDisposition, mimeType, contentLength)
             }
@@ -457,96 +420,10 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
             emptyPanel.visibility = View.VISIBLE
             return
         }
-        maybeSignIn()
         val restored = saved?.let { web?.restoreState(it) }
         if (restored == null || !OriginPolicy.isInternal(web?.url ?: "", site)) web?.loadUrl("$site/")
         refreshStatus()
     }
-
-    /**
-     * Asks the active site where its sign-in stands and, when a password is
-     * remembered, signs in before the page's own check lands. On a first run
-     * (or after the remembered password is refused) the shell shows its own
-     * sign-in dialog, whose field the system password vault can fill.
-     */
-    private fun maybeSignIn() {
-        val target = origin ?: return
-        if (signingIn || System.currentTimeMillis() - lastSignInAttempt < SIGN_IN_COOLDOWN_MS) return
-        lastSignInAttempt = System.currentTimeMillis()
-        signingIn = true
-        Thread {
-            val status = AutoLogin.status(target, webViewCookie(target))
-            if (!AutoLogin.needsLogin(status)) {
-                signingIn = false
-                return@Thread
-            }
-            val remembered = passwordsStore.password(target)
-            when {
-                remembered != null -> {
-                    val cookie = AutoLogin.login(target, remembered)
-                    if (cookie != null) {
-                        applySessionCookie(target, cookie)
-                        runOnUiThread { reload() }
-                    } else {
-                        // The stored password no longer matches: drop it, then ask.
-                        passwordsStore.remove(target)
-                        runOnUiThread {
-                            Toast.makeText(this, t("signin_failed"), Toast.LENGTH_LONG).show()
-                            showSignInDialog(store = true)
-                        }
-                    }
-                }
-                else -> runOnUiThread { showSignInDialog(store = true) }
-            }
-            signingIn = false
-        }.start()
-    }
-
-    /** Hands the signed-in session cookie to the WebView's cookie store. */
-    private fun applySessionCookie(target: String, cookie: String) {
-        CookieManager.getInstance().setCookie(target, "rpi_web_session=$cookie; Path=/")
-        CookieManager.getInstance().flush()
-    }
-
-    /** Signs in with a typed password; when [store] it is remembered too. */
-    private fun showSignInDialog(store: Boolean) {
-        val target = origin ?: return
-        if (dialogs.any { it is SignInDialog && it.isShowing }) return
-        val dialog = SignInDialog(this, target, store,
-            onSubmit = { password, remember -> signInWith(target, password, store = remember) },
-            onStore = { password ->
-                if (!passwordsStore.save(target, password)) {
-                    Toast.makeText(this, t("storage_error"), Toast.LENGTH_LONG).show()
-                    false
-                } else true
-            },
-        )
-        dialogs.add(dialog)
-        dialog.setOnDismissListener { dialogs.remove(dialog) }
-        dialog.show()
-        dialog.window?.let(::tintDialogWindow)
-    }
-
-    /** Posts the password; on success the page reloads signed in. */
-    private fun signInWith(target: String, password: String, store: Boolean) {
-        if (password.isEmpty()) return
-        Thread {
-            val cookie = AutoLogin.login(target, password)
-            runOnUiThread {
-                if (cookie == null) {
-                    Toast.makeText(this, t("signin_failed"), Toast.LENGTH_LONG).show()
-                    return@runOnUiThread
-                }
-                applySessionCookie(target, cookie)
-                if (store) Toast.makeText(this, t("signin_saved"), Toast.LENGTH_SHORT).show()
-                reload()
-            }
-        }.start()
-    }
-
-    /** The WebView's cookies for the active site, for the shell's auth check. */
-    private fun webViewCookie(target: String): String? =
-        CookieManager.getInstance().getCookie(target)?.takeIf { it.contains("rpi_web_session=") }
 
     /** Asks the active site whether it answers, then colours the status dot. */
     private fun refreshStatus() {
@@ -590,7 +467,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
             view.evaluateJavascript(WEBVIEW_UI_FIX_CSS, null)
             view.evaluateJavascript(WEBVIEW_IMMERSIVE_BRIDGE_JS, null)
             view.evaluateJavascript(WEBVIEW_NETERR_RECOVERY_JS, null)
-            view.evaluateJavascript(WEBVIEW_AUTOSIGN_JS, null)
             openPendingSession(view)
             CookieManager.getInstance().flush()
             refreshStatus()
@@ -894,11 +770,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
 
     override val store: SiteStore get() = siteStore
 
-    override val activeOrigin: String? get() = origin
-
-    override val passwords: PasswordStore get() = passwordsStore
-
-    override fun requestSignIn(store: Boolean) = showSignInDialog(store = store)
 
     override fun sheetContext(): Context = this
 
@@ -1157,9 +1028,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         super.onResume()
         web?.onResume()
         refreshStatus()
-        // Re-opening the app after the site's session expired is the common
-        // case: ask once, sign in with the remembered password if it holds.
-        maybeSignIn()
         requestNotificationPermission()
     }
 
