@@ -44,4 +44,14 @@ class PasswordStoreTest {
         val sealed = PasswordStore.seal(key(), "s3cret")
         assertNull(PasswordStore.unseal(key(), sealed))
     }
+
+    @Test
+    fun the_iv_is_the_ciphers_own_and_is_stored_in_full() {
+        // An AndroidKeyStore key refuses a caller-supplied IV, so seal() takes
+        // the cipher's random one; it still has to be the 12 bytes the reader
+        // splits off. A caller IV here would have thrown on a device.
+        val sealed = PasswordStore.seal(key(), "hunter2")
+        assertEquals(PasswordStore.IV_BYTES, PasswordStore.ivOf(sealed).size)
+        assertEquals(12, PasswordStore.ivOf(sealed).size)
+    }
 }

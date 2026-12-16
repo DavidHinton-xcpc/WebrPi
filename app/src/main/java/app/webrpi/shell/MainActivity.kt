@@ -285,6 +285,10 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     /** Guards the sign-in thread: one attempt at a time, with a cooldown. */
     private var signingIn = false
     private var lastSignInAttempt = 0L
+    /** The settled download the toolbar has already announced. */
+    private var lastDownloadMark = ""
+    /** Lets the toolbar badge go when the activity is destroyed. */
+    private var downloadsUnsubscribe: (() -> Unit)? = null
     private val bg get() = getColor(R.color.shell_background)
     private val textColor get() = getColor(R.color.shell_text)
 
@@ -306,6 +310,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         buildLayout()
         applySystemTheme()
         createWebView(state?.takeIf { it.getString("origin") == origin }?.getBundle("web"))
+        watchDownloads()
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = OnBackInvokedCallback { navigateBack() }.also {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
@@ -1016,7 +1021,69 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     override fun refresh() = reload()
     override fun openDownloads() = openDownloadsSheet()
 
-    private fun openDownloadsSheet() = DownloadsSheet(this, this).show()
+    private fun openDownloadsSheet() {
+        // Looking at the list is the acknowledgement the badge was waiting for.
+        toolbarView.acknowledgeDownloads()
+        DownloadsSheet(this, this).show()
+    }
+
+    /**
+     * Keeps the toolbar's download button in step with the download list, so
+     * a finished file leaves a mark on the icon itself: the list lives behind
+     * the button, and without this nothing on screen said whether a download
+     * had arrived.
+     */
+    private fun watchDownloads() {
+        val downloads = Downloads.of(this)
+        // Whatever settled before this launch is old news: the icon starts at
+        // rest instead of announcing the last file again on every start.
+        lastDownloadMark = downloads.list()
+            .filter { !it.isActive }
+            .maxByOrNull { it.createdAt }
+            ?.let { "${it.createdAt}:${it.state}" }
+            ?: ""
+        // Downloads outlive the activity, so the subscription has to let go.
+        downloadsUnsubscribe?.invoke()
+        downloadsUnsubscribe = downloads.subscribe { renderDownloadState(downloads) }
+        renderDownloadState(downloads)
+    }
+
+    /**
+     * Redraws the toolbar badge from the list. Runs on worker threads as well
+     * as the main one, so the view work is posted.
+     *
+     * The badge only reacts to a change it has not announced yet: a tick or a
+     * cross pops in and then settles back to the arrow, so a later callback
+     * with nothing new must leave it alone rather than clear it.
+     */
+    private fun renderDownloadState(downloads: Downloads) {
+        val entries = downloads.list()
+        val active = entries.firstOrNull { it.isActive }
+        val settled = entries.filter { !it.isActive }.maxByOrNull { it.createdAt }
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            if (active != null) {
+                if (active.totalBytes > 0) {
+                    toolbarView.setDownloadProgress(active.bytes.toFloat() / active.totalBytes)
+                } else {
+                    toolbarView.setDownloadActive()
+                }
+                return@post
+            }
+            if (settled == null) return@post
+            // A retry keeps the entry's creation time, so the state is part of
+            // the mark: a retried download that now succeeds announces itself.
+            val mark = "${settled.createdAt}:${settled.state}"
+            if (mark == lastDownloadMark) return@post
+            lastDownloadMark = mark
+            when (settled.state) {
+                // Cancelling was the user's own doing: nothing to announce.
+                DownloadState.CANCELLED -> Unit
+                DownloadState.DONE -> toolbarView.setDownloadFinished()
+                else -> toolbarView.setDownloadFailed()
+            }
+        }
+    }
 
     private fun t(key: String, vararg args: Any?): String = Strings.format(ShellLanguage.current, key, *args)
 
@@ -1166,6 +1233,8 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         sheetCleanup?.also { sheetCleanup = null }?.invoke()
         dialogs.toList().forEach { it.dismiss() }
         probePool.shutdownNow()
+        downloadsUnsubscribe?.invoke()
+        downloadsUnsubscribe = null
         cancelFileCallback()
         clearPopups()
         web?.let { content.removeView(it); it.stopLoading(); it.webChromeClient = null; it.destroy() }

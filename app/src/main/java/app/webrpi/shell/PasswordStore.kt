@@ -5,7 +5,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.util.Base64
 import java.security.KeyStore
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -33,7 +32,16 @@ class PasswordStore(context: Context) {
     /** The one key for every site: a per-site key would be a per-site entry. */
     private fun key(): SecretKey? {
         val store = keyStore ?: return null
-        store.getKey(KEY_ALIAS, null)?.let { return it as SecretKey }
+        return try {
+            (store.getKey(KEY_ALIAS, null) as? SecretKey) ?: generate()
+        } catch (_: Exception) {
+            // A Keystore that cannot answer (locked, corrupted, or a provider
+            // that refuses to create the key) reads as "no key", never a crash.
+            null
+        }
+    }
+
+    private fun generate(): SecretKey? {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(
@@ -54,7 +62,7 @@ class PasswordStore(context: Context) {
     fun save(origin: String, password: String): Boolean {
         if (password.isEmpty()) return false
         val secretKey = key() ?: return false
-        val sealed = seal(secretKey, password)
+        val sealed = try { seal(secretKey, password) } catch (_: Exception) { return false }
         return preferences.edit()
             .putString(blobKey(origin), sealed)
             .putBoolean(rememberKey(origin), true)
@@ -95,14 +103,20 @@ class PasswordStore(context: Context) {
         private const val BLOB_PREFIX = "password:"
 
         /**
-         * Seals [plaintext] under [key] and returns the storable form: a random
-         * 12-byte IV followed by the GCM ciphertext, in one base64 string.
+         * Seals [plaintext] under [key] and returns the storable form: the
+         * cipher's IV (12 bytes) followed by the GCM ciphertext, in one base64
+         * string.
+         *
+         * The IV is the cipher's own, not one chosen here: an AndroidKeyStore key
+         * is created with randomized encryption required, so passing a caller IV
+         * to `init(ENCRYPT_MODE, …)` throws `InvalidAlgorithmParameterException:
+         * Caller-provided IV not permitted` — which is what a plain `save()`
+         * surfaced as a crash. A software key in the unit tests accepts either.
          */
         fun seal(key: SecretKey, plaintext: String): String {
-            val iv = ByteArray(IV_BYTES)
-            random.nextBytes(iv)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
             val sealed = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
             val blob = ByteArray(iv.size + sealed.size)
             System.arraycopy(iv, 0, blob, 0, iv.size)
@@ -135,6 +149,5 @@ class PasswordStore(context: Context) {
 
         internal const val IV_BYTES = 12
         internal const val IV_CHARS = 16
-        internal val random = SecureRandom()
     }
 }

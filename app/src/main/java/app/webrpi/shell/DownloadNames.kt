@@ -20,10 +20,42 @@ object DownloadNames {
 
     private const val FALLBACK = "download"
 
-    fun resolve(contentDisposition: String?, url: String): String =
-        contentDisposition?.let(::dispositionFileName)
+    /** A browser upload's stored name: a dashed UUID and a hyphen before the original name. */
+    private val UPLOAD_PREFIX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}-")
+
+    fun resolve(contentDisposition: String?, url: String): String {
+        val raw = contentDisposition?.let(::dispositionFileName)
             ?: urlFileName(url)
             ?: FALLBACK
+        return stripUploadPrefix(raw, url)
+    }
+
+    /**
+     * The site stores an attachment as `.rpi/uploads/<uuid>-<name>` and its
+     * page shows the original name by dropping the UUID. The download URL's
+     * `path` says whether this file is such an upload, so the saved name
+     * matches what the page called the file instead of carrying the UUID.
+     */
+    private fun stripUploadPrefix(name: String, url: String): String {
+        if (!isUploadPath(url)) return name
+        val stripped = UPLOAD_PREFIX.replaceFirst(name, "")
+        return stripped.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: name
+    }
+
+    private fun isUploadPath(url: String): Boolean {
+        val parsed = try {
+            URI(url)
+        } catch (_: Exception) {
+            return false
+        }
+        val path = parsed.rawQuery
+            ?.split('&')
+            ?.firstOrNull { it.startsWith("path=", ignoreCase = true) }
+            ?.substringAfter('=', "")
+            ?.let { percentDecode(it, StandardCharsets.UTF_8, plusAsSpace = true) }
+            ?: return false
+        return path.startsWith(".rpi/uploads/", ignoreCase = true)
+    }
 
     /** `filename*` (RFC 5987) wins over `filename`; the header may be a full `attachment` header. */
     private fun dispositionFileName(header: String): String? {

@@ -109,4 +109,36 @@ class DownloadNamesTest {
             ),
         )
     }
+
+    @Test fun `drops the uuid the site stores an upload under`() {
+        // The site keeps an upload as .rpi/uploads/<uuid>-<name> and its own
+        // page shows the name without the uuid; the saved name matches.
+        assertEquals(
+            "设备采购报价表.xlsx",
+            DownloadNames.resolve(
+                "attachment; filename=\"c1b4a118-612e-4188-abcd-2578a76f9f8c-设备采购报价表.xlsx\"",
+                "https://workspace.example/api/v1/projects/p/download?path=.rpi%2Fuploads%2Fc1b4a118-612e-4188-abcd-2578a76f9f8c-%E8%AE%BE%E5%A4%87%E9%87%87%E8%B4%AD%E6%8A%A5%E4%BB%B7%E8%A1%A8.xlsx",
+            ),
+        )
+    }
+
+    @Test fun `keeps the uuid when the file is not an upload`() {
+        assertEquals(
+            "c1b4a118-612e-4188-abcd-2578a76f9f8c-report.pdf",
+            DownloadNames.resolve(
+                "attachment; filename=\"c1b4a118-612e-4188-abcd-2578a76f9f8c-report.pdf\"",
+                "https://workspace.example/api/v1/projects/p/download?path=docs%2Freport.pdf",
+            ),
+        )
+    }
+
+    @Test fun `keeps the uuid when stripping would leave nothing`() {
+        assertEquals(
+            "c1b4a118-612e-4188-abcd-2578a76f9f8c-",
+            DownloadNames.resolve(
+                "attachment; filename=\"c1b4a118-612e-4188-abcd-2578a76f9f8c-\"",
+                "https://workspace.example/api/v1/projects/p/download?path=.rpi%2Fuploads%2Fc1b4a118-612e-4188-abcd-2578a76f9f8c-",
+            ),
+        )
+    }
 }

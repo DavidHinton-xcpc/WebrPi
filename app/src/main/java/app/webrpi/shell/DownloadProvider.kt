@@ -24,10 +24,17 @@ class DownloadProvider : ContentProvider() {
 
     private fun downloads(): Downloads = Downloads.of(requireNotNull(context))
 
-    /** The id from `content://<app>.downloads/download/<id>`, or null for any other shape. */
+    /**
+     * The id from `content://<app>.downloads/download/<id>` or
+     * `…/download/<id>/<name>`, or null for any other shape.
+     *
+     * The trailing name is a hint for share targets that read the file name
+     * off the URI; the entry itself is still looked up by the id alone.
+     */
     private fun idOf(uri: Uri): String? {
-        if (uri.pathSegments.size != 2 || uri.pathSegments[0] != SEGMENT) return null
-        val id = uri.pathSegments[1]
+        val segments = uri.pathSegments
+        if (segments.size !in 2..3 || segments[0] != SEGMENT) return null
+        val id = segments[1]
         return id.takeIf { ID.matches(it) }
     }
 

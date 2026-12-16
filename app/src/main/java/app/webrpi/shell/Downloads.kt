@@ -165,19 +165,32 @@ class Downloads private constructor(context: Context) {
 
     /** The mime type recorded for [id], for the content provider. */
     fun mimeType(id: String): String = synchronized(lock) {
-        items[id]?.mimeType?.takeIf { it.isNotBlank() }
-    } ?: "application/octet-stream"
+        val entry = items[id] ?: return "application/octet-stream"
+        val stored = entry.mimeType.takeIf { it.isNotBlank() }
+        // The site answers every attachment as octet-stream; when that is all
+        // we have, the name's extension is the better answer.
+        if (stored == null || MimeTypes.isOpaque(stored)) MimeTypes.forName(entry.name) else stored
+    }
 
     /** The name recorded for [id], for the content provider's display name. */
     fun displayName(id: String): String? = synchronized(lock) { items[id]?.name }
 
-    /** A read-only content URI for opening or sharing the file. */
-    fun uriFor(id: String): Uri = Uri.Builder()
-        .scheme("content")
-        .authority(appContext.packageName + PROVIDER_SUFFIX)
-        .appendPath("download")
-        .appendPath(id)
-        .build()
+    /**
+     * A read-only content URI for opening or sharing the file.
+     *
+     * The name is repeated as the URI's last segment: share targets on some
+     * devices take the file name from there instead of asking the provider for
+     * `DISPLAY_NAME`, and without it the user saw the bare id.
+     */
+    fun uriFor(id: String): Uri {
+        val builder = Uri.Builder()
+            .scheme("content")
+            .authority(appContext.packageName + PROVIDER_SUFFIX)
+            .appendPath("download")
+            .appendPath(id)
+        displayName(id)?.takeIf { it.isNotBlank() }?.let { builder.appendPath(it) }
+        return builder.build()
+    }
 
     // ---- the worker side ----------------------------------------------------
 
@@ -323,12 +336,14 @@ class Downloads private constructor(context: Context) {
                 if (code !in 200..299) throw Failure("http:$code")
                 val headerTotal = connection.contentLengthLong
                 val total = if (headerTotal > 0) headerTotal else entry.totalBytes
-                val mime = connection.contentType?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() } ?: entry.mimeType
                 // The response is authoritative for the name; the WebView's
                 // Content-Disposition is the fallback when it sends none.
                 val disposition = connection.getHeaderField("content-disposition")?.takeIf { it.isNotBlank() }
                     ?: entry.disposition.takeIf { it.isNotBlank() }
                 val name = DownloadNames.resolve(disposition, target)
+                // The site answers every attachment as octet-stream so the page
+                // cannot render it; the name's extension has to speak instead.
+                val mime = MimeTypes.resolve(name, connection.contentType)
                 update(id, persistNow = false) { it.copy(name = name, mimeType = mime, totalBytes = total) }
                 directory.mkdirs()
                 val part = partFile(id)

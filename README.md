@@ -21,7 +21,7 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
 - Reports finished, interrupted, or waiting sessions via Android notifications.
 - Follows Android day/night mode for native chrome.
 - Sends off-origin HTTP/HTTPS links to the system browser after explicit confirmation; it does not open them inside the WebView.
-- Downloads attachments from the connected site inside the app: the shell fetches the file with the WebView's session cookie, shows progress in the download list and in a notification, and opens or shares the saved file. Off-origin downloads keep the browser confirmation.
+- Downloads attachments from the connected site inside the app: the shell fetches the file with the WebView's session cookie, shows progress in the download list and in a notification, and opens or shares the saved file. The toolbar's download button carries the state itself — a ring that fills while a file arrives, a tick when it is saved, a cross when it failed — so a finished download is visible without opening the list. Off-origin downloads keep the browser confirmation.
 
 ## What it is not
 
