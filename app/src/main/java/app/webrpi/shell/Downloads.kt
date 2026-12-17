@@ -15,11 +15,11 @@ import javax.net.ssl.SSLException
  * Downloads rpi-web attachments inside the app.
  *
  * Not Android's DownloadManager: that runs in the system's download provider
- * process, which trusts only the system store. Nodes served with the bundled
- * self-signed gateway CA would fail their TLS handshake there, and the
- * WebView's session cookie would have to be handed to another process. The
- * shell already talks to the node with HttpURLConnection (sign-in, probe,
- * session watch), which uses this app's own trust anchors, so the download
+ * process, which trusts only the system store. A private self-signed gateway
+ * whose CA is installed in the device's system/user trust store would not be
+ * trusted there, and the WebView's session cookie would have to be handed to
+ * another process. The shell already talks to the node with HttpURLConnection
+ * (probe, session watch), which uses this app's trust anchors, so the download
  * does too: same trust, same process, cookie never leaves it.
  *
  * The file is saved under app-private storage and shared out through

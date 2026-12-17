@@ -14,7 +14,7 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
 - Loads a selected remote HTTPS rpi-web node in the system WebView.
 - Lets the user add, rename, select and remove HTTPS sites from the app.
 - Supports build-time first-run site suggestions through environment variables; no site is hardcoded.
-- Trusts user-installed CAs for private HTTPS nodes without disabling WebView chain verification.
+- Trusts system and user-installed CAs for private HTTPS nodes without disabling WebView chain verification. No certificate is bundled; install a private gateway's CA in the device trust store once.
 - Keeps cleartext traffic disabled and rejects mixed content.
 - Handles Android Back, refresh, retry, IME/system-bar insets and the system document picker.
 - Reports finished, interrupted, or waiting sessions via Android notifications.
@@ -37,7 +37,7 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
 - No broad storage permission, third-party cookies, file URL access or public-storage writes. Downloads stay in app-private storage and reach other apps only through a non-exported content provider that grants read access per URI.
 - Site bookmarks are stored only in app-private `SharedPreferences`.
 - The WebView has a single narrow, one-way bridge: the page may ask the shell to toggle full screen. No data flows into the page.
-- Every HTTPS node is verified against system CAs, user-installed CAs, and the bundled self-signed gateway CA; no domain is pinned or restricted. Cleartext is refused.
+- Every HTTPS node is verified against system and user-installed CAs; no certificate is bundled, no domain is pinned or restricted. Cleartext is refused.
 
 ## Build-time site suggestions
 

@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Open certificate policy by design: every HTTPS node is verified against
-     system CAs, user-installed CAs, and the bundled self-signed gateway CA.
-     No domain is restricted or pinned; WebView still verifies the chain, and
-     cleartext stays refused everywhere. -->
+     system CAs and user-installed CAs. No certificate is bundled, no domain is
+     pinned or restricted; WebView still verifies the chain, and cleartext
+     stays refused everywhere. To trust a private self-signed gateway, install
+     its CA in the system/user trust store on the device once. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
             <certificates src="user" />
-            <certificates src="@raw/rpi_gateway_ca" />
         </trust-anchors>
     </base-config>
 </network-security-config>
