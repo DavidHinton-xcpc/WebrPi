@@ -227,6 +227,53 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         })();
     """.trimIndent()
 
+    // Password managers only recognise a form as a sign-in form when it has
+    // both a username and a password field. The site's login form has only a
+    // password input, so WebView's autofill framework has no username to bind
+    // a saved credential to and never offers one. Add a hidden username field
+    // to that same form (the standard Chrome/WebView pattern for password-only
+    // logins) and keep its value out of the site's submit handler. No password
+    // is read, stored or injected here: filling stays entirely with the OS
+    // password manager.
+    private val WEBVIEW_AUTOFILL_LOGIN_JS = """
+        (function () {
+          if (window.__rpiAutofillLoginFix) return;
+          window.__rpiAutofillLoginFix = true;
+          var patched = new WeakSet();
+          function patchForm(form) {
+            if (!form || patched.has(form)) return;
+            var pw = form.querySelector('input[type="password"][autocomplete~="current-password"], input[type="password"][name="password"]');
+            if (!pw) return;
+            patched.add(form);
+            var user = form.querySelector('input[autocomplete~="username"], input[autocomplete~="email"], input[name="username" i], input[name="email" i]');
+            if (!user) {
+              user = document.createElement('input');
+              user.type = 'text';
+              user.name = 'username';
+              user.autocomplete = 'username';
+              user.setAttribute('aria-hidden', 'true');
+              user.tabIndex = -1;
+              user.style.position = 'absolute';
+              user.style.left = '-9999px';
+              user.style.width = '1px';
+              user.style.height = '1px';
+              user.style.opacity = '0';
+              user.style.pointerEvents = 'none';
+              form.insertBefore(user, pw);
+            }
+            // Keep the hidden username out of the site's form state. React's
+            // controlled password field is untouched, so both autofill and
+            // typing still reach the real onChange handler.
+            form.addEventListener('submit', function () { user.value = ''; }, true);
+          }
+          function scan() {
+            document.querySelectorAll('form').forEach(patchForm);
+          }
+          scan();
+          new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+        })();
+    """.trimIndent()
+
     private lateinit var root: LinearLayout
     private lateinit var content: FrameLayout
     private lateinit var progress: ProgressBar
@@ -472,6 +519,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
             view.evaluateJavascript(WEBVIEW_UI_FIX_CSS, null)
             view.evaluateJavascript(WEBVIEW_IMMERSIVE_BRIDGE_JS, null)
             view.evaluateJavascript(WEBVIEW_NETERR_RECOVERY_JS, null)
+            view.evaluateJavascript(WEBVIEW_AUTOFILL_LOGIN_JS, null)
             openPendingSession(view)
             CookieManager.getInstance().flush()
             refreshStatus()
