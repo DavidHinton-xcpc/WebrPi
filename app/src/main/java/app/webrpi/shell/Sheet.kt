@@ -12,10 +12,6 @@ import android.widget.LinearLayout
  */
 interface SheetHost {
     val store: SiteStore
-    /** The site the shell is connected to, or null before the first one. */
-    val activeOrigin: String?
-    /** The remembered sign-in passwords, sealed in the Keystore. */
-    val passwords: PasswordStore
     fun sheetContext(): Context
     fun showSheet(body: View, onDismissed: (() -> Unit)? = null)
     fun closeSheets(onClosed: (() -> Unit)? = null)
@@ -33,12 +29,6 @@ interface SheetHost {
     fun toolbarChanged()
     /** Reloads the page so it picks up a new language. */
     fun reloadPage()
-    /**
-     * Asks for the site's password in the shell's own dialog, which the
-     * system password vault can fill; when [store] the answer is remembered
-     * and later sign-ins are automatic.
-     */
-    fun requestSignIn(store: Boolean)
 }
 
 /**
@@ -66,10 +56,24 @@ abstract class Sheet(protected val host: SheetHost) {
         body.removeAllViews()
         body = newBody()
         build()
-        host.showSheet(body)
+        host.showSheet(body) { onDismissed() }
+        onShown()
     }
 
     protected abstract fun build()
+
+    /** Called after the sheet is on screen: subscribe to live updates here. */
+    protected open fun onShown() {}
+
+    /**
+     * Called when the sheet leaves the screen, whether it was dismissed by
+     * the user or closed by the host: drop subscriptions here.
+     *
+     * Not tied to `showSheet`'s callback: `closeSheets(onClosed = …)` replaces
+     * that callback with its own continuation, so a cleanup placed there
+     * would be lost exactly when a sheet closes itself.
+     */
+    protected open fun onDismissed() {}
 
     /** Shows [error] on [field] and focuses it; the page's inline validation. */
     protected fun reject(field: android.widget.EditText, error: android.widget.TextView, message: String) {

@@ -50,6 +50,11 @@ class OriginPolicyTest {
             .forEach { assertFalse(it, OriginPolicy.isInternal(it, trusted)) }
     }
 
+    @Test fun `an empty or malformed trusted origin trusts nothing`() {
+        listOf("", "   ", "not a uri", "workspace.example", "http://workspace.example", "https://workspace.example/path")
+            .forEach { assertFalse(it, OriginPolicy.isInternal("https://workspace.example/api/v1/projects/p/download", it)) }
+    }
+
     @Test fun permitsOnlyHttpsExternalLinks() {
         assertTrue(OriginPolicy.isHttps("https://docs.example.com/path?q=x#details"))
         listOf("javascript:alert(1)", "intent://a", "file:///test", "content://test", "data:text/html,test",

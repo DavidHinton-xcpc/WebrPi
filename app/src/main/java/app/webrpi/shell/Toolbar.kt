@@ -11,6 +11,7 @@ interface ToolbarActions {
     fun openSiteMenu()
     fun openSettings()
     fun refresh()
+    fun openDownloads()
 }
 
 /** Whether the active site answers. */
@@ -31,8 +32,22 @@ class Toolbar(context: Context, private val store: SiteStore, private val action
     private val name = Style.text(context, "", 15f, Style.color(context, R.color.shell_text), weight = Style.Weight.MEDIUM)
     private val site = LinearLayout(context)
     private val refreshIcon: ImageView
+    private val downloadsIcon: ImageView
     private val settingsIcon: ImageView
     private var status: SiteStatus? = null
+
+    /**
+     * The download button's own state, drawn in the icon:
+     * a ring that fills while a file is arriving, a tick once it is saved,
+     * a cross when it failed. No text and no badge count — the list behind
+     * the button is the place for detail.
+     */
+    private val badge = DownloadBadgeDrawable(
+        accent = Style.color(context, R.color.shell_accent),
+        done = Style.color(context, R.color.status_online),
+        danger = Style.color(context, R.color.danger),
+        muted = Style.color(context, R.color.shell_muted),
+    )
 
     init {
         orientation = HORIZONTAL
@@ -64,15 +79,102 @@ class Toolbar(context: Context, private val store: SiteStore, private val action
         addView(site)
 
         refreshIcon = Style.iconButton(context, LineIcon.REFRESH, Strings[ShellLanguage.current, "refresh"])
+        downloadsIcon = Style.iconButton(context, LineIcon.DOWNLOAD, Strings[ShellLanguage.current, "downloads"])
         settingsIcon = Style.iconButton(context, LineIcon.SETTINGS, Strings[ShellLanguage.current, "settings"])
+        downloadsIcon.setImageDrawable(badge)
         refreshIcon.setOnClickListener {
             actions.refresh()
             spinRefresh()
         }
+        downloadsIcon.setOnClickListener { actions.openDownloads() }
         settingsIcon.setOnClickListener { actions.openSettings() }
         addView(refreshIcon)
+        addView(downloadsIcon)
         addView(settingsIcon)
         render()
+    }
+
+    /** Paces an active download whose total size the site did not state. */
+    private val spin = object : Runnable {
+        private var angle = -90f
+        override fun run() {
+            angle = (angle + 12f) % 360f
+            badge.setSpinAngle(angle)
+            if (spinning) postDelayed(this, SPIN_MS)
+        }
+    }
+    private var spinning = false
+    private var settle: Runnable? = null
+
+    fun setDownloadActive() {
+        badge.active(-1f)
+        startSpin()
+    }
+
+    /** [fraction] is 0..1 when the total is known, negative when it is not. */
+    fun setDownloadProgress(fraction: Float) {
+        badge.active(fraction)
+        if (fraction < 0f) startSpin() else stopSpin()
+    }
+
+    /** A file was saved: the tick pops in, then fades back to the arrow. */
+    fun setDownloadFinished() {
+        stopSpin()
+        badge.finished()
+        popIcon()
+        settle?.let(::removeCallbacks)
+        settle = Runnable {
+            badge.idle()
+            settle = null
+        }.also { postDelayed(it, DONE_SHOW_MS) }
+    }
+
+    fun setDownloadFailed() {
+        stopSpin()
+        badge.failed()
+        popIcon()
+        settle?.let(::removeCallbacks)
+        settle = Runnable {
+            badge.idle()
+            settle = null
+        }.also { postDelayed(it, DONE_SHOW_MS) }
+    }
+
+    /** The user opened the list: the icon goes back to its rest state. */
+    fun acknowledgeDownloads() {
+        stopSpin()
+        settle?.let(::removeCallbacks)
+        settle = null
+        badge.idle()
+    }
+
+    private fun startSpin() {
+        if (spinning || !isAttachedToWindow) return
+        spinning = true
+        post(spin)
+    }
+
+    private fun stopSpin() {
+        if (!spinning) return
+        spinning = false
+        removeCallbacks(spin)
+    }
+
+    /** A short scale bounce so the state change registers in the corner of the eye. */
+    private fun popIcon() {
+        if (!isAttachedToWindow) return
+        downloadsIcon.animate().cancel()
+        downloadsIcon.scaleX = 0.78f
+        downloadsIcon.scaleY = 0.78f
+        downloadsIcon.animate().scaleX(1f).scaleY(1f).setDuration(POP_MS)
+            .setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        stopSpin()
+        settle?.let(::removeCallbacks)
+        settle = null
     }
 
     /** Transparent at rest, the page's hover fill fading in under the finger. */
@@ -100,6 +202,7 @@ class Toolbar(context: Context, private val store: SiteStore, private val action
         name.text = siteInfo?.label ?: Strings[ShellLanguage.current, "site_none"]
         site.contentDescription = Strings[ShellLanguage.current, "site_switch"]
         refreshIcon.contentDescription = Strings[ShellLanguage.current, "refresh"]
+        downloadsIcon.contentDescription = Strings[ShellLanguage.current, "downloads"]
         settingsIcon.contentDescription = Strings[ShellLanguage.current, "settings"]
         applyStatus(status)
     }
@@ -128,5 +231,11 @@ class Toolbar(context: Context, private val store: SiteStore, private val action
 
     companion object {
         const val HEIGHT_DP = 50
+        /** How long the tick or the cross stays before the arrow returns. */
+        private const val DONE_SHOW_MS = 2_600L
+        /** One step of the unknown-size spinner. */
+        private const val SPIN_MS = 28L
+        /** The state-change bounce. */
+        private const val POP_MS = 220L
     }
 }

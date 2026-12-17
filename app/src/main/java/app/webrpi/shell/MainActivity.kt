@@ -47,7 +47,7 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 
-class MainActivity : Activity(), ToolbarActions, SheetHost {
+class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     // Some Android WebViews (older Chromium) cannot resolve CSS custom
     // properties (var(--x)) or color-mix(). The front end uses those for
     // border-color, so when they fail the border falls back to currentColor
@@ -222,35 +222,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         })();
     """.trimIndent()
 
-    // The sign-in page re-appears when the site's session expires (12h by
-    // default) or the WebView loses its cookie, long after this page loaded.
-    // A MutationObserver sees it appear and asks the shell to sign in with a
-    // remembered password, so the secure keyboard never comes up again.
-    private val WEBVIEW_AUTOSIGN_JS = """
-        (function () {
-          if (window.__rpiAutoSign) return;
-          window.__rpiAutoSign = true;
-          var fired = false;
-          var loginVisible = function () {
-            return !!(document.querySelector('.login-screen') &&
-                     document.querySelector('.login-form') &&
-                     !document.querySelector('.login-checking'));
-          };
-          var check = function () {
-            if (fired) return;
-            if (loginVisible() && window.RpiNativeSignIn && window.RpiNativeSignIn.requestSignIn) {
-              fired = true;
-              window.RpiNativeSignIn.requestSignIn();
-            }
-          };
-          check();
-          setTimeout(check, 1500);
-          new MutationObserver(check).observe(document.body || document.documentElement, {
-            childList: true, subtree: true, attributes: true
-          });
-        })();
-    """.trimIndent()
-
     private lateinit var root: LinearLayout
     private lateinit var content: FrameLayout
     private lateinit var progress: ProgressBar
@@ -260,7 +231,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     private lateinit var toolbarView: Toolbar
     private lateinit var siteStore: SiteStore
     private lateinit var siteForms: SiteForms
-    private lateinit var passwordsStore: PasswordStore
     private var web: WebView? = null
     private var immersiveMode = false
     /** The site's origin, or null while the user has no site yet. */
@@ -274,15 +244,18 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     /** Sheets are dialogs with their own windows; at most one is open at a time. */
     private var sheet: BottomSheet? = null
     private var onSheetClosed: (() -> Unit)? = null
+    /** The open sheet's own cleanup, run however the sheet closes. */
+    private var sheetCleanup: (() -> Unit)? = null
     /** The latest probe result of a site, by origin, with when it was taken. */
     private val siteUp = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
     private val probePool = java.util.concurrent.Executors.newFixedThreadPool(3)
     private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     /** Session to open once the page has loaded, set by a notification tap. */
     private var pendingSession: String? = null
-    /** Guards the sign-in thread: one attempt at a time, with a cooldown. */
-    private var signingIn = false
-    private var lastSignInAttempt = 0L
+    /** The settled download the toolbar has already announced. */
+    private var lastDownloadMark = ""
+    /** Lets the toolbar badge go when the activity is destroyed. */
+    private var downloadsUnsubscribe: (() -> Unit)? = null
     private val bg get() = getColor(R.color.shell_background)
     private val textColor get() = getColor(R.color.shell_text)
 
@@ -291,15 +264,19 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         installCrashReport()
         siteStore = SiteStore(this)
         siteForms = SiteForms(this)
-        passwordsStore = PasswordStore(this)
         ShellLanguage.set(siteStore.storedLanguage() ?: ShellLanguage.current)
         // The build's suggestion is only a first-run default: once the user
         // has sites of their own, the list and the stored choice decide.
         origin = siteStore.selectedOrigin()
         pendingSession = sessionExtra(intent)
+        if (intent?.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_DOWNLOADS)
+            mainHandler.post { openDownloadsSheet() }
+        }
         buildLayout()
         applySystemTheme()
         createWebView(state?.takeIf { it.getString("origin") == origin }?.getBundle("web"))
+        watchDownloads()
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = OnBackInvokedCallback { navigateBack() }.also {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
@@ -400,6 +377,11 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         }
         web = WebView(this).apply {
             setBackgroundColor(getColor(R.color.page_background))
+            // The sign-in page's password field (autocomplete="current-password")
+            // must stay visible to the system password manager. Never mark the
+            // WebView IMPORTANT_FOR_AUTOFILL_NO — that would hide the field from
+            // Android's autofill framework and break password-manager fill.
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -421,16 +403,8 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
                     runOnUiThread { applyImmersiveMode(enabled) }
                 }
             }, "RpiNativeImmersive")
-            // The page asks for a sign-in (its session expired); the shell
-            // answers with a remembered password when it holds one.
-            addJavascriptInterface(object {
-                @android.webkit.JavascriptInterface
-                fun requestSignIn() {
-                    runOnUiThread { maybeSignIn() }
-                }
-            }, "RpiNativeSignIn")
-            setDownloadListener { url, _, _, _, _ ->
-                if (this === web) confirmExternal(url)
+            setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
+                if (this === web) handleDownload(url, userAgent, contentDisposition, mimeType, contentLength)
             }
         }
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -446,96 +420,10 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
             emptyPanel.visibility = View.VISIBLE
             return
         }
-        maybeSignIn()
         val restored = saved?.let { web?.restoreState(it) }
         if (restored == null || !OriginPolicy.isInternal(web?.url ?: "", site)) web?.loadUrl("$site/")
         refreshStatus()
     }
-
-    /**
-     * Asks the active site where its sign-in stands and, when a password is
-     * remembered, signs in before the page's own check lands. On a first run
-     * (or after the remembered password is refused) the shell shows its own
-     * sign-in dialog, whose field the system password vault can fill.
-     */
-    private fun maybeSignIn() {
-        val target = origin ?: return
-        if (signingIn || System.currentTimeMillis() - lastSignInAttempt < SIGN_IN_COOLDOWN_MS) return
-        lastSignInAttempt = System.currentTimeMillis()
-        signingIn = true
-        Thread {
-            val status = AutoLogin.status(target, webViewCookie(target))
-            if (!AutoLogin.needsLogin(status)) {
-                signingIn = false
-                return@Thread
-            }
-            val remembered = passwordsStore.password(target)
-            when {
-                remembered != null -> {
-                    val cookie = AutoLogin.login(target, remembered)
-                    if (cookie != null) {
-                        applySessionCookie(target, cookie)
-                        runOnUiThread { reload() }
-                    } else {
-                        // The stored password no longer matches: drop it, then ask.
-                        passwordsStore.remove(target)
-                        runOnUiThread {
-                            Toast.makeText(this, t("signin_failed"), Toast.LENGTH_LONG).show()
-                            showSignInDialog(store = true)
-                        }
-                    }
-                }
-                else -> runOnUiThread { showSignInDialog(store = true) }
-            }
-            signingIn = false
-        }.start()
-    }
-
-    /** Hands the signed-in session cookie to the WebView's cookie store. */
-    private fun applySessionCookie(target: String, cookie: String) {
-        CookieManager.getInstance().setCookie(target, "rpi_web_session=$cookie; Path=/")
-        CookieManager.getInstance().flush()
-    }
-
-    /** Signs in with a typed password; when [store] it is remembered too. */
-    private fun showSignInDialog(store: Boolean) {
-        val target = origin ?: return
-        if (dialogs.any { it is SignInDialog && it.isShowing }) return
-        val dialog = SignInDialog(this, target, store,
-            onSubmit = { password, remember -> signInWith(target, password, store = remember) },
-            onStore = { password ->
-                if (!passwordsStore.save(target, password)) {
-                    Toast.makeText(this, t("storage_error"), Toast.LENGTH_LONG).show()
-                    false
-                } else true
-            },
-        )
-        dialogs.add(dialog)
-        dialog.setOnDismissListener { dialogs.remove(dialog) }
-        dialog.show()
-        dialog.window?.let(::tintDialogWindow)
-    }
-
-    /** Posts the password; on success the page reloads signed in. */
-    private fun signInWith(target: String, password: String, store: Boolean) {
-        if (password.isEmpty()) return
-        Thread {
-            val cookie = AutoLogin.login(target, password)
-            runOnUiThread {
-                if (cookie == null) {
-                    Toast.makeText(this, t("signin_failed"), Toast.LENGTH_LONG).show()
-                    return@runOnUiThread
-                }
-                applySessionCookie(target, cookie)
-                if (store) Toast.makeText(this, t("signin_saved"), Toast.LENGTH_SHORT).show()
-                reload()
-            }
-        }.start()
-    }
-
-    /** The WebView's cookies for the active site, for the shell's auth check. */
-    private fun webViewCookie(target: String): String? =
-        CookieManager.getInstance().getCookie(target)?.takeIf { it.contains("rpi_web_session=") }
 
     /** Asks the active site whether it answers, then colours the status dot. */
     private fun refreshStatus() {
@@ -579,7 +467,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
             view.evaluateJavascript(WEBVIEW_UI_FIX_CSS, null)
             view.evaluateJavascript(WEBVIEW_IMMERSIVE_BRIDGE_JS, null)
             view.evaluateJavascript(WEBVIEW_NETERR_RECOVERY_JS, null)
-            view.evaluateJavascript(WEBVIEW_AUTOSIGN_JS, null)
             openPendingSession(view)
             CookieManager.getInstance().flush()
             refreshStatus()
@@ -797,6 +684,71 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         tintDialog(dialog)
     }
 
+    /**
+     * A download the WebView cannot render itself. The page's attachment
+     * links point at the trusted site; those are fetched by the shell with
+     * the WebView's session cookie. Anything else — another origin, a
+     * `blob:` URL the system cannot reach — keeps the old behaviour, so a
+     * link can never pull the shell's cookie off the site.
+     */
+    private fun handleDownload(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        contentLength: Long,
+    ) {
+        if (url.startsWith("blob:", ignoreCase = true)) return
+        val trusted = origin
+        if (trusted == null || !OriginPolicy.isInternal(url, trusted)) {
+            confirmExternal(url)
+            return
+        }
+        val entry = Downloads.of(this).enqueue(url, userAgent, contentDisposition, mimeType, contentLength, trusted)
+        if (entry == null) {
+            confirmExternal(url)
+            return
+        }
+        Toast.makeText(this, t("download_started", entry.name), Toast.LENGTH_SHORT).show()
+    }
+
+    /** Opens a finished download in whatever app handles its type. */
+    override fun open(entry: DownloadEntry) {
+        val downloads = Downloads.of(this)
+        if (downloads.fileFor(entry.id) == null) {
+            Toast.makeText(this, t("download_error_interrupted"), Toast.LENGTH_LONG).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(downloads.uriFor(entry.id), downloads.mimeType(entry.id))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, t("download_no_viewer"), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Hands a finished download to the system share sheet. */
+    override fun share(entry: DownloadEntry) {
+        val downloads = Downloads.of(this)
+        if (downloads.fileFor(entry.id) == null) {
+            Toast.makeText(this, t("download_error_interrupted"), Toast.LENGTH_LONG).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = downloads.mimeType(entry.id)
+            putExtra(Intent.EXTRA_STREAM, downloads.uriFor(entry.id))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivity(Intent.createChooser(intent, null))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, t("download_no_viewer"), Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun confirmExternal(url: String) {
         if (!OriginPolicy.isBrowserLink(url)) {
             Toast.makeText(this, t("unsupported_link"), Toast.LENGTH_LONG).show()
@@ -818,11 +770,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
 
     override val store: SiteStore get() = siteStore
 
-    override val activeOrigin: String? get() = origin
-
-    override val passwords: PasswordStore get() = passwordsStore
-
-    override fun requestSignIn(store: Boolean) = showSignInDialog(store = store)
 
     override fun sheetContext(): Context = this
 
@@ -834,12 +781,19 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         (body.parent as? android.view.ViewGroup)?.removeView(body)
         val dialog = BottomSheet(this)
         dialog.content(body)
+        // Two callbacks with different owners: the sheet's own cleanup must
+        // run however it closes, while the continuation belongs to whatever
+        // closed it (`closeSheets(onClosed = …)` replaces only that one).
+        sheetCleanup = onDismissed
         dialog.setOnDismissListener {
-            if (sheet === dialog) sheet = null
+            if (sheet === dialog) {
+                sheet = null
+                sheetCleanup?.also { sheetCleanup = null }?.invoke()
+            }
             onSheetClosed?.also { onSheetClosed = null }?.invoke()
         }
         sheet = dialog
-        onSheetClosed = onDismissed
+        onSheetClosed = null
         dialog.show()
     }
 
@@ -850,6 +804,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
             // Already out of the window: nothing will fire a callback, so the
             // caller's continuation is posted rather than lost.
             sheet = null
+            sheetCleanup?.also { sheetCleanup = null }?.invoke()
             onClosed?.let { mainHandler.post(it) }
             return
         }
@@ -935,6 +890,71 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     override fun openSiteMenu() = SiteMenuSheet(this, siteForms).show()
     override fun openSettings() = SettingsSheet(this, siteForms).show()
     override fun refresh() = reload()
+    override fun openDownloads() = openDownloadsSheet()
+
+    private fun openDownloadsSheet() {
+        // Looking at the list is the acknowledgement the badge was waiting for.
+        toolbarView.acknowledgeDownloads()
+        DownloadsSheet(this, this).show()
+    }
+
+    /**
+     * Keeps the toolbar's download button in step with the download list, so
+     * a finished file leaves a mark on the icon itself: the list lives behind
+     * the button, and without this nothing on screen said whether a download
+     * had arrived.
+     */
+    private fun watchDownloads() {
+        val downloads = Downloads.of(this)
+        // Whatever settled before this launch is old news: the icon starts at
+        // rest instead of announcing the last file again on every start.
+        lastDownloadMark = downloads.list()
+            .filter { !it.isActive }
+            .maxByOrNull { it.createdAt }
+            ?.let { "${it.createdAt}:${it.state}" }
+            ?: ""
+        // Downloads outlive the activity, so the subscription has to let go.
+        downloadsUnsubscribe?.invoke()
+        downloadsUnsubscribe = downloads.subscribe { renderDownloadState(downloads) }
+        renderDownloadState(downloads)
+    }
+
+    /**
+     * Redraws the toolbar badge from the list. Runs on worker threads as well
+     * as the main one, so the view work is posted.
+     *
+     * The badge only reacts to a change it has not announced yet: a tick or a
+     * cross pops in and then settles back to the arrow, so a later callback
+     * with nothing new must leave it alone rather than clear it.
+     */
+    private fun renderDownloadState(downloads: Downloads) {
+        val entries = downloads.list()
+        val active = entries.firstOrNull { it.isActive }
+        val settled = entries.filter { !it.isActive }.maxByOrNull { it.createdAt }
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            if (active != null) {
+                if (active.totalBytes > 0) {
+                    toolbarView.setDownloadProgress(active.bytes.toFloat() / active.totalBytes)
+                } else {
+                    toolbarView.setDownloadActive()
+                }
+                return@post
+            }
+            if (settled == null) return@post
+            // A retry keeps the entry's creation time, so the state is part of
+            // the mark: a retried download that now succeeds announces itself.
+            val mark = "${settled.createdAt}:${settled.state}"
+            if (mark == lastDownloadMark) return@post
+            lastDownloadMark = mark
+            when (settled.state) {
+                // Cancelling was the user's own doing: nothing to announce.
+                DownloadState.CANCELLED -> Unit
+                DownloadState.DONE -> toolbarView.setDownloadFinished()
+                else -> toolbarView.setDownloadFailed()
+            }
+        }
+    }
 
     private fun t(key: String, vararg args: Any?): String = Strings.format(ShellLanguage.current, key, *args)
 
@@ -1008,9 +1028,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         super.onResume()
         web?.onResume()
         refreshStatus()
-        // Re-opening the app after the site's session expired is the common
-        // case: ask once, sign in with the remembered password if it holds.
-        maybeSignIn()
         requestNotificationPermission()
     }
 
@@ -1024,6 +1041,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false)) openDownloadsSheet()
         sessionExtra(intent)?.let { id ->
             val current = origin
             if (current != null && web?.url != null && OriginPolicy.isInternal(web?.url ?: "", current)) openSession(id)
@@ -1080,8 +1098,11 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         if (Build.VERSION.SDK_INT >= 33) backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
         sheet?.dismiss()
         sheet = null
+        sheetCleanup?.also { sheetCleanup = null }?.invoke()
         dialogs.toList().forEach { it.dismiss() }
         probePool.shutdownNow()
+        downloadsUnsubscribe?.invoke()
+        downloadsUnsubscribe = null
         cancelFileCallback()
         clearPopups()
         web?.let { content.removeView(it); it.stopLoading(); it.webChromeClient = null; it.destroy() }
@@ -1102,6 +1123,8 @@ class MainActivity : Activity(), ToolbarActions, SheetHost {
         private const val NOTIFICATION_REMINDER = "notification_reminder"
         /** Set on the launch intent to open a specific session. */
         const val EXTRA_OPEN_SESSION = "app.webrpi.shell.EXTRA_OPEN_SESSION"
+        /** Set on the launch intent from a download notification: opens the list. */
+        const val EXTRA_OPEN_DOWNLOADS = "app.webrpi.shell.EXTRA_OPEN_DOWNLOADS"
         private val SESSION_ID = Regex("[A-Za-z0-9_-]{1,128}")
     }
 }
