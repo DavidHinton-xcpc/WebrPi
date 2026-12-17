@@ -24,6 +24,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
@@ -427,7 +429,29 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
             old.webChromeClient = null
             old.destroy()
         }
-        web = WebView(this).apply {
+        web = object : WebView(this) {
+            override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+                val ic = super.onCreateInputConnection(outAttrs)
+                if (ic != null) {
+                    val variation = outAttrs.inputType and EditorInfo.TYPE_MASK_VARIATION
+                    val isPassword = variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD ||
+                        variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                        variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                    if (isPassword) {
+                        // Report a plain-text field to the IME so the vendor's
+                        // "secure keyboard" (which blocks the clipboard) is not
+                        // triggered. The page keeps type="password", its mask,
+                        // its form semantics and autocomplete=current-password.
+                        // The shell never reads or stores the typed password.
+                        outAttrs.inputType = EditorInfo.TYPE_CLASS_TEXT
+                        outAttrs.imeOptions = outAttrs.imeOptions and
+                            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING.inv()
+                        outAttrs.privateImeOptions = null
+                    }
+                }
+                return ic
+            }
+        }.apply {
             setBackgroundColor(getColor(R.color.page_background))
             // The sign-in page's password field (autocomplete="current-password")
             // must stay visible to the system password manager. Never mark the
