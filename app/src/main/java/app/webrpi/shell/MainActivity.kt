@@ -560,7 +560,10 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel() // Never bypass TLS, even for custom nodes.
-            if (view === web) showError(t("error_tls"))
+            if (view === web) {
+                val detail = t("error_tls_detail", error.primaryError)
+                showError(t("error_with_hint", t("error_tls") + "\n" + detail, t("error_hint")))
+            }
         }
     }
 
