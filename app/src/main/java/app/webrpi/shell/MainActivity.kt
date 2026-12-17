@@ -201,7 +201,12 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
             // A resolved fetch (any HTTP status) proves the network is back;
             // only network-level failures reject. Cache is disabled so this is
             // a real probe, not the stale error that produced the banner.
-            fetch('/api/v1/health', {
+            // The probe must hit the same place the page does: a site served
+            // under a path prefix (/local on the cloud forwarder) reaches its
+            // node only with that prefix, and the bare root belongs to another
+            // node that being up says nothing about.
+            var base = location.pathname.indexOf('/local') === 0 ? '/local' : '';
+            fetch(base + '/api/v1/health', {
               signal: ctrl ? ctrl.signal : undefined,
               cache: 'no-store',
               headers: { 'x-rpi-web': '1' }
@@ -709,7 +714,8 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
             confirmExternal(url)
             return
         }
-        Toast.makeText(this, t("download_started", entry.name), Toast.LENGTH_SHORT).show()
+        // No toast: the toolbar's download button carries the state itself
+        // (a filling ring, then a tick or a cross), and the list is behind it.
     }
 
     /** Opens a finished download in whatever app handles its type. */
@@ -719,8 +725,10 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
             Toast.makeText(this, t("download_error_interrupted"), Toast.LENGTH_LONG).show()
             return
         }
+        val uri = downloads.uriFor(entry.id)
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(downloads.uriFor(entry.id), downloads.mimeType(entry.id))
+            setDataAndType(uri, downloads.mimeType(entry.id))
+            clipData = ClipData.newUri(contentResolver, entry.name, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
@@ -737,13 +745,17 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
             Toast.makeText(this, t("download_error_interrupted"), Toast.LENGTH_LONG).show()
             return
         }
+        val uri = downloads.uriFor(entry.id)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = downloads.mimeType(entry.id)
-            putExtra(Intent.EXTRA_STREAM, downloads.uriFor(entry.id))
+            putExtra(Intent.EXTRA_STREAM, uri)
+            // Some share targets read the name from the clip label rather than
+            // the URI or the provider, so carry it on every path.
+            clipData = ClipData.newUri(contentResolver, entry.name, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
-            startActivity(Intent.createChooser(intent, null))
+            startActivity(Intent.createChooser(intent, entry.name))
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, t("download_no_viewer"), Toast.LENGTH_LONG).show()
         }
