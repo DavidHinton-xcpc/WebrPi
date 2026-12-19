@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
 
 /**
  * Keeps the session watcher running while the app is in the background.
@@ -26,11 +28,24 @@ import android.os.Looper
  * `remoteMessaging` is the type for a continuing connection that relays
  * messages between devices. It has no time limit, unlike `dataSync`, which
  * the system stops after six hours in the background.
+ *
+ * A foreground service alone does not survive every vendor's background
+ * policy (HarmonyOS and EMUI are known to freeze even these once the task is
+ * swiped away). Three things back it up:
+ *  - `stopWithTask="false"` plus no `stopSelf()` in [onTaskRemoved]: the
+ *    service outlives the task, so swiping the app away does not end it;
+ *  - a partial wake lock held while the watch is on, so the CPU is not put
+ *    to sleep between the socket's keep-alives;
+ *  - a watchdog alarm ([SessionWatchAlarm]) every few minutes that re-arms
+ *    itself and pokes or restarts this service, and does a one-shot check if
+ *    the system refuses the restart.
  */
 class SessionWatchService : Service() {
     private var notifier: SessionNotifier? = null
     private val main = Handler(Looper.getMainLooper())
     private var origin = ""
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
 
     /** Re-posts the standing notification with how long ago the last check was. */
     private val refresh = object : Runnable {
@@ -42,14 +57,15 @@ class SessionWatchService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        notifier = SessionNotifier(SessionNotifications(applicationContext))
+        notifier = SessionNotifier(applicationContext, SessionNotifications(applicationContext))
+        instance = this
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // A restart after the process was killed arrives with no intent: the
         // origin is kept from the last real start.
         val origin = intent?.getStringExtra(EXTRA_ORIGIN)
-            ?: getSharedPreferences(PREFERENCES, MODE_PRIVATE).getString(KEY_ORIGIN, null)
+            ?: SessionWatchState(this).origin()
         if (origin.isNullOrBlank()) {
             stopSelf()
             return START_NOT_STICKY
@@ -58,30 +74,111 @@ class SessionWatchService : Service() {
         // started foreground service about five seconds to show its
         // notification, and throws if it does not.
         this.origin = origin
-        startInForeground()
-        getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit().putString(KEY_ORIGIN, origin).apply()
+        val foreground = try {
+            startInForeground()
+            true
+        } catch (error: RuntimeException) {
+            // Android 12+ can refuse a foreground start from the background
+            // (ForegroundServiceStartNotAllowedException). The one-shot check
+            // in the alarm receiver still reports this cycle's run.
+            Log.w(TAG, "foreground start refused: ${error.javaClass.simpleName}")
+            false
+        }
+        if (!foreground) {
+            // No standing notification could be posted. Keep the watchdog
+            // armed and make this cycle's read from a worker thread instead.
+            SessionWatchAlarm.schedule(this)
+            Thread({ SessionNotifier.checkOnce(applicationContext, origin) }, "rpi-session-watchdog")
+                .apply { isDaemon = true }.start()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        SessionWatchState(this).setOrigin(origin)
+        SessionWatchAlarm.schedule(this)
+        acquireWakeLock()
+        acquireWifiLock()
         notifier?.start(origin)
         main.removeCallbacks(refresh)
         main.postDelayed(refresh, REFRESH_MS)
         return START_STICKY
     }
 
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val power = getSystemService(PowerManager::class.java) ?: return
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "webrpi:session-watch").apply {
+            setReferenceCounted(false)
+            try {
+                acquire()
+            } catch (_: SecurityException) {
+                // Without the permission the service still runs while awake.
+            }
+        }
+    }
+
+    /**
+     * Keeps Wi-Fi from dropping into power-save between checks. On a mobile
+     * network there is no Wi-Fi lock to take and the wake lock alone applies.
+     */
+    private fun acquireWifiLock() {
+        if (wifiLock?.isHeld == true) return
+        val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java) ?: return
+        @Suppress("DEPRECATION")
+        val mode = if (Build.VERSION.SDK_INT >= 29) {
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        } else {
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        }
+        wifiLock = wifi.createWifiLock(mode, "webrpi:session-watch").apply {
+            setReferenceCounted(false)
+            try {
+                acquire()
+            } catch (_: SecurityException) {
+                // Wi-Fi lock is a best-effort aid, not required for the watch.
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        wifiLock?.let { if (it.isHeld) it.release() }
+        wifiLock = null
+    }
+
     private fun startInForeground() {
         val manager = getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(ONGOING_CHANNEL_ID) == null) {
+            // A channel's importance cannot be raised once created, and 0.2.38
+            // and earlier created the old id with IMPORTANCE_MIN, which some
+            // vendors (HarmonyOS among them) hide from the status bar. Use a
+            // fresh id so an update gets the visible-but-silent channel.
+            manager.deleteNotificationChannel(LEGACY_ONGOING_CHANNEL_ID)
             manager.createNotificationChannel(
                 NotificationChannel(
                     ONGOING_CHANNEL_ID,
                     getString(R.string.session_ongoing_name),
-                    // Lowest importance: listed, but silent and not a heads-up.
-                    NotificationManager.IMPORTANCE_MIN,
-                ),
+                    // LOW rather than MIN: MIN is hidden from the status bar
+                    // by some vendors, including HarmonyOS, which hides the
+                    // only sign that the watch is alive. LOW is listed but
+                    // silent and never heads-up.
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    setSound(null, null)
+                    setShowBadge(false)
+                },
             )
         }
         val open = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val checkNow = PendingIntent.getBroadcast(
+            this,
+            CHECK_REQUEST_CODE,
+            Intent(this, SessionWatchAlarmReceiver::class.java).setAction(SessionWatchAlarmReceiver.ACTION_CHECK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val language = ShellLanguage.current
@@ -93,16 +190,20 @@ class SessionWatchService : Service() {
             System.currentTimeMillis() - last < FRESH_MS -> Strings[language, "watch_fresh"]
             else -> Strings.format(language, "watch_late", since(language, last))
         }
-        val notification = Notification.Builder(this, ONGOING_CHANNEL_ID)
+        val builder = Notification.Builder(this, ONGOING_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_session_notification)
             .setContentTitle(Strings[language, "watch_title"])
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, Strings[language, "watch_check_now"], checkNow).build())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
-            .build()
+        // Ask the system to show the notification at once rather than holding
+        // it back for the usual ten seconds (API 31+).
+        if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        val notification = builder.build()
         // The typed overload is from API 29, and the remoteMessaging type
         // from API 34; before that the type is simply not declared.
         if (Build.VERSION.SDK_INT >= 34) {
@@ -113,11 +214,16 @@ class SessionWatchService : Service() {
     }
 
     /**
-     * The user swiped the app away. Staying alive would be a service nobody
-     * can see or reach, so the watch ends with the task.
+     * The user swiped the app away. The watch stays: on HarmonyOS and other
+     * vendor systems the task being swiped away is exactly when the app is
+     * otherwise frozen, so ending the service here would end notifications
+     * with it. The standing notification still shows and opens the app.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        stopSelf()
+        if (origin.isNotEmpty()) {
+            SessionWatchAlarm.schedule(this)
+            startInForeground()
+        }
         super.onTaskRemoved(rootIntent)
     }
 
@@ -134,31 +240,65 @@ class SessionWatchService : Service() {
     override fun onDestroy() {
         main.removeCallbacks(refresh)
         notifier?.stop()
+        releaseWakeLock()
+        // Keep the watchdog armed only while the watch is meant to be on: a
+        // user stop clears the origin before stopping the service.
+        if (SessionWatchState(this).origin().isBlank()) SessionWatchAlarm.cancel(this)
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        private const val PREFERENCES = "session_watch"
-        private const val KEY_ORIGIN = "origin"
+        private const val TAG = "SessionWatchService"
         private const val NOTIFICATION_ID = 7101
+        private const val CHECK_REQUEST_CODE = 7103
         /** How often the standing notification is re-posted. */
         private const val REFRESH_MS = 15_000L
         /** A check this recent counts as current. */
         private const val FRESH_MS = 45_000L
-        const val ONGOING_CHANNEL_ID = "session_watch"
+        const val ONGOING_CHANNEL_ID = "session_watch_v2"
+        private const val LEGACY_ONGOING_CHANNEL_ID = "session_watch"
         const val EXTRA_ORIGIN = "app.webrpi.shell.EXTRA_ORIGIN"
 
+        /**
+         * The running service, if any. Read from the main thread only (the
+         * alarm receiver and onStartCommand both run there).
+         */
+        @Volatile private var instance: SessionWatchService? = null
+
         /** Starts the service, or retargets it when the node changed. */
-        fun start(context: Context, origin: String) {
-            context.startForegroundService(
-                Intent(context, SessionWatchService::class.java).putExtra(EXTRA_ORIGIN, origin),
-            )
+        fun start(context: Context, origin: String): Boolean {
+            val app = context.applicationContext
+            return try {
+                app.startForegroundService(
+                    Intent(app, SessionWatchService::class.java).putExtra(EXTRA_ORIGIN, origin),
+                )
+                true
+            } catch (error: RuntimeException) {
+                // Background-start restriction (Android 12+): the caller
+                // falls back to a one-shot check.
+                Log.w(TAG, "could not start foreground service: ${error.javaClass.simpleName}")
+                false
+            }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, SessionWatchService::class.java))
+            val app = context.applicationContext
+            SessionWatchState(app).clear()
+            SessionWatchAlarm.cancel(app)
+            app.stopService(Intent(app, SessionWatchService::class.java))
+        }
+
+        /** Asks the running service to read the list now; true when it is running. */
+        fun poke(): Boolean {
+            val running = instance ?: return false
+            running.main.post {
+                running.notifier?.poke()
+                running.startInForeground()
+            }
+            return true
         }
     }
 }

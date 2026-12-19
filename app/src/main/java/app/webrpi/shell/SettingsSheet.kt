@@ -4,8 +4,8 @@ import android.view.View
 import android.widget.LinearLayout
 
 /**
- * Settings: the language, and the site list. Nothing else lives here, the
- * page has its own settings for everything about the work itself.
+ * Settings: the language, the site list, and the system switches the session
+ * watch depends on. Everything else about the work itself lives on the page.
  */
 class SettingsSheet(host: SheetHost, private val forms: SiteForms) : Sheet(host) {
     override fun build() {
@@ -30,6 +30,46 @@ class SettingsSheet(host: SheetHost, private val forms: SiteForms) : Sheet(host)
                 host.closeSheets(onClosed = { ManageSitesSheet(host, forms).show() })
             },
         ))
+        body.addView(Rows.caption(context, t("background")))
+        body.addView(backgroundGroup())
+        body.addView(Style.text(context, t("background_vendor"), 11f, Style.color(context, R.color.shell_muted)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(Style.dp(context, 8), Style.dp(context, 8), Style.dp(context, 8), 0)
+            }
+        })
+    }
+
+    /**
+     * The two system switches the session watch depends on, each showing its
+     * live state. Tapping a row opens the matching system page; the sheet is
+     * dismissed first so the status is read fresh on the next open.
+     */
+    private fun backgroundGroup(): View {
+        val batteryOn = BackgroundSettings.ignoringBatteryOptimizations(context)
+        val notifyOn = BackgroundSettings.notificationsEnabled(context)
+        val battery = Rows.option(
+            context,
+            t("background_battery"),
+            if (batteryOn) t("background_battery_on") else t("background_battery_off"),
+            leading = Style.icon(
+                context,
+                if (batteryOn) LineIcon.CHECK else LineIcon.SETTINGS,
+                16,
+                Style.color(context, if (batteryOn) R.color.status_online else R.color.shell_muted),
+            ),
+        ) { host.closeSheets(onClosed = { BackgroundSettings.openBatterySettings(context) }) }
+        val notifications = Rows.option(
+            context,
+            t("background_notifications"),
+            if (notifyOn) t("background_notifications_on") else t("background_notifications_off"),
+            leading = Style.icon(
+                context,
+                if (notifyOn) LineIcon.CHECK else LineIcon.SETTINGS,
+                16,
+                Style.color(context, if (notifyOn) R.color.status_online else R.color.danger),
+            ),
+        ) { host.closeSheets(onClosed = { BackgroundSettings.openNotificationSettings(context) }) }
+        return group(battery, notifications)
     }
 
     /**
