@@ -25,11 +25,22 @@ APPLICATION_ID = "app.webrpi.shell"
 # watcher runs as a foreground service, because the system otherwise freezes
 # it with the app once the screen goes off (measured: not polling for 53% of
 # two hours in the background). remoteMessaging has no background time limit.
+# WAKE_LOCK: keeps the CPU awake between the live stream's 15 s keep-alives.
+# ACCESS_WIFI_STATE and CHANGE_WIFI_STATE: keep Wi-Fi from dropping into
+# power-save once the screen goes off.
+# RECEIVE_BOOT_COMPLETED: restarts the watch after a reboot or an app update.
+# REQUEST_IGNORE_BATTERY_OPTIMIZATIONS: lets the settings sheet ask for the
+# battery-optimization exemption through the system dialog.
 PERMISSIONS = [
     "android.permission.INTERNET",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING",
+    "android.permission.WAKE_LOCK",
+    "android.permission.ACCESS_WIFI_STATE",
+    "android.permission.CHANGE_WIFI_STATE",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
 ]
 
 

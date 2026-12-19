@@ -25,6 +25,10 @@ class StringsTest {
             // The staleness text in the standing notification.
             assertEquals(1, Regex("%d").findAll(Strings[language, "watch_minutes"]).count())
             assertEquals(1, Regex("%s").findAll(Strings[language, "watch_late"]).count())
+            // The background section has no accidental placeholders.
+            for (key in listOf("background_battery_on", "background_battery_off", "background_vendor")) {
+                assertEquals(key, 0, Regex("%[sd]").findAll(Strings[language, key]).count())
+            }
         }
     }
 

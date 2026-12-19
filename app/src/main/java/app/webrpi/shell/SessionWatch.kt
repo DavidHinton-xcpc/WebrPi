@@ -11,6 +11,10 @@ import android.content.Context
  * was not polling for 53% of two hours in the background. The cost is a
  * standing notification, which the system requires for a foreground service.
  *
+ * The watch is backed up by a wake lock and a watchdog alarm (see
+ * [SessionWatchService]), and its state is persisted (see
+ * [SessionWatchState]) so a restart catches up rather than starting over.
+ *
  * The page reports finished runs with a banner of its own while it is
  * visible. Notifications are posted regardless: holding them back while the
  * page was on screen raced with the app being left, and a run finishing at
@@ -25,6 +29,9 @@ object SessionWatch {
     @Synchronized
     fun start(context: Context, origin: String) {
         currentOrigin = origin
+        val state = SessionWatchState(context)
+        state.setOrigin(origin)
+        SessionWatchAlarm.schedule(context)
         SessionWatchService.start(context, origin)
     }
 
@@ -34,5 +41,4 @@ object SessionWatch {
         currentOrigin = ""
         SessionWatchService.stop(context)
     }
-
 }

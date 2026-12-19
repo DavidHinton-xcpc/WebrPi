@@ -65,10 +65,77 @@ class SettlementTracker {
     private val seen = HashMap<String, Observed>()
     private var primed = false
 
+    /** True once one list has been read; before that the next read is the baseline. */
+    val isPrimed: Boolean get() = primed
+
     /** The watcher restarted or the node changed: forget everything. */
     fun reset() {
         seen.clear()
         primed = false
+    }
+
+    /**
+     * Everything remembered, as JSON, so a watch that is restarted by the
+     * system can pick up where it left off. The first successful read after
+     * that restart is then a catch-up read (runs that ended while the process
+     * was gone are reported) rather than a fresh baseline.
+     */
+    fun snapshot(): String {
+        val out = StringBuilder("{\"primed\":").append(primed).append(",\"sessions\":[")
+        var first = true
+        for ((id, entry) in seen) {
+            if (!first) out.append(',')
+            first = false
+            out.append("{\"id\":").append(quote(id))
+            out.append(",\"active\":").append(entry.active)
+            out.append(",\"awaiting\":").append(entry.awaitingInput)
+            out.append(",\"endedAt\":").append(entry.endedAt ?: "null")
+            out.append(",\"waiting\":").append(entry.waitingAnnounced)
+            out.append(",\"ended\":").append(entry.endedAnnounced)
+            out.append('}')
+        }
+        out.append("]}")
+        return out.toString()
+    }
+
+    /**
+     * Replaces all remembered state with [snapshot]. Returns false, changing
+     * nothing, when the text is not a snapshot this class wrote.
+     */
+    fun restore(snapshot: String): Boolean {
+        val root = Json.parse(snapshot)?.takeIf { it.isObject } ?: return false
+        val wasPrimed = root.bool("primed") ?: return false
+        val rows = root.get("sessions")?.takeIf { it.isArray } ?: return false
+        val restored = HashMap<String, Observed>()
+        for (row in rows.elements()) {
+            val id = row.string("id") ?: return false
+            val entry = Observed(
+                active = row.bool("active") ?: return false,
+                awaitingInput = row.bool("awaiting") ?: return false,
+                endedAt = row.number("endedAt")?.toLong(),
+                waitingAnnounced = row.bool("waiting") ?: return false,
+                endedAnnounced = row.bool("ended") ?: return false,
+            )
+            restored[id] = entry
+        }
+        seen.clear()
+        seen.putAll(restored)
+        primed = wasPrimed
+        return true
+    }
+
+    private fun quote(raw: String): String {
+        val out = StringBuilder("\"")
+        for (c in raw) when {
+            c == '"' -> out.append("\\\"")
+            c == '\\' -> out.append("\\\\")
+            c == '\n' -> out.append("\\n")
+            c == '\r' -> out.append("\\r")
+            c == '\t' -> out.append("\\t")
+            c < ' ' -> out.append("\\u").append(c.code.toString(16).padStart(4, '0'))
+            else -> out.append(c)
+        }
+        return out.append('"').toString()
     }
 
     /**
