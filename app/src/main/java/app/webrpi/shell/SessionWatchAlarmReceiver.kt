@@ -38,6 +38,7 @@ class SessionWatchAlarmReceiver : BroadcastReceiver() {
         Thread({
             try {
                 SessionNotifier.checkOnce(app, origin)
+                SessionWatchState(app).noteWatchdog(System.currentTimeMillis())
                 Log.i(TAG, "watch service refused in the background; used a one-shot check")
             } finally {
                 pending.finish()

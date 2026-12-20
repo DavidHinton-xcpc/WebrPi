@@ -98,11 +98,11 @@ class SessionNotifications(context: Context) {
     }
 
     /** Posts a diagnostic notification so the user can see whether alerts arrive. */
-    fun test() {
-        val manager = manager ?: return
+    fun test(): Boolean {
+        val manager = manager ?: return false
         if (!canNotify()) {
             Log.w(TAG, "test notification suppressed: notifications disabled")
-            return
+            return false
         }
         val open = PendingIntent.getActivity(
             context,
@@ -119,6 +119,7 @@ class SessionNotifications(context: Context) {
             .setCategory(Notification.CATEGORY_MESSAGE)
         manager.notify(TEST_NOTIFICATION_ID, builder.build())
         Log.i(TAG, "test notification posted")
+        return true
     }
 
     /** Session title, else a short stable placeholder derived from its id. */

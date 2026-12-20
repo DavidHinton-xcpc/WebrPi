@@ -362,6 +362,7 @@ class SessionNotifier(private val context: Context, private val notifications: S
                 next
             }
             Log.i(TAG, "one-shot check read the session list; ${events.size} new")
+            SessionWatchState(app).noteWatchdog(now)
             events.forEach { event ->
                 try {
                     notifications.notify(event)

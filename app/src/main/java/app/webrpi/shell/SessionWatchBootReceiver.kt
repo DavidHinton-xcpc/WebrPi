@@ -22,8 +22,10 @@ class SessionWatchBootReceiver : BroadcastReceiver() {
         // The system alarm is cleared on reboot; re-arm it in both paths.
         SessionWatchAlarm.schedule(app)
         if (SessionWatchService.start(app, origin)) return
-        // Android 15 refuses a remoteMessaging foreground start from
-        // BOOT_COMPLETED; one read still reports a run that ended meanwhile.
+        // Android 15 refuses dataSync/camera/microphone foreground starts
+        // from BOOT_COMPLETED (specialUse is not on that list), but a vendor
+        // container may still refuse it; one read reports a run that ended
+        // meanwhile if the start did not happen.
         val pending = goAsync()
         Thread({
             try {

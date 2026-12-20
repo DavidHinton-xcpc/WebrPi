@@ -57,6 +57,34 @@ internal class SessionWatchState(context: Context) {
         preferences.edit().putLong(KEY_LAST_CHECK, wallClockMillis).apply()
     }
 
+    /**
+     * How many times a watchdog one-shot check ran, and when the last one
+     * did. Exposed in the settings sheet so a user can see that fallback
+     * checks are happening while the screen is off.
+     */
+    fun watchdogCount(): Int = preferences.getInt(KEY_WATCHDOG_COUNT, 0)
+
+    fun watchdogLastAt(): Long = preferences.getLong(KEY_WATCHDOG_LAST, 0L)
+
+    fun noteWatchdog(wallClockMillis: Long) {
+        preferences.edit()
+            .putInt(KEY_WATCHDOG_COUNT, watchdogCount() + 1)
+            .putLong(KEY_WATCHDOG_LAST, wallClockMillis)
+            .apply()
+    }
+
+    /**
+     * Saves the moment the process last tried to enter the foreground, and
+     * the service type that succeeded. A frozen process cannot update this
+     * while frozen, so a large gap is evidence the container held it back.
+     */
+    fun setForegroundType(type: Int) {
+        if (preferences.getInt(KEY_FGS_TYPE, 0) == type) return
+        preferences.edit().putInt(KEY_FGS_TYPE, type).apply()
+    }
+
+    fun foregroundType(): Int = preferences.getInt(KEY_FGS_TYPE, 0)
+
     /** Forgets the watch entirely: used only when the user removes the watch. */
     fun clear() {
         preferences.edit().clear().apply()
@@ -67,5 +95,8 @@ internal class SessionWatchState(context: Context) {
         private const val KEY_ORIGIN = "origin"
         private const val KEY_TRACKER = "tracker"
         private const val KEY_LAST_CHECK = "last_check"
+        private const val KEY_WATCHDOG_COUNT = "watchdog_count"
+        private const val KEY_WATCHDOG_LAST = "watchdog_last"
+        private const val KEY_FGS_TYPE = "fgs_type"
     }
 }

@@ -21,10 +21,14 @@ APPLICATION_ID = "app.webrpi.shell"
 # INTERNET: the WebView and the session watcher.
 # POST_NOTIFICATIONS: reporting finished and interrupted sessions in the
 # notification shade.
-# FOREGROUND_SERVICE and FOREGROUND_SERVICE_REMOTE_MESSAGING: the session
-# watcher runs as a foreground service, because the system otherwise freezes
-# it with the app once the screen goes off (measured: not polling for 53% of
-# two hours in the background). remoteMessaging has no background time limit.
+# FOREGROUND_SERVICE plus the SPECIAL_USE, CONNECTED_DEVICE, MEDIA_PLAYBACK
+# and REMOTE_MESSAGING types: the session watcher runs as a foreground service,
+# because the system otherwise freezes it with the app once the screen goes
+# off. specialUse is the catch-all with no background time limit (unlike
+# dataSync, which stops after 6 h on Android 15+); connectedDevice needs only
+# the Wi-Fi permissions already declared; mediaPlayback may map to the HarmonyOS audioPlayback continuous task
+# in the Droitong container; remoteMessaging is a runtime fallback for
+# containers or Android 14 devices that reject the other combination.
 # WAKE_LOCK: keeps the CPU awake between the live stream's 15 s keep-alives.
 # ACCESS_WIFI_STATE and CHANGE_WIFI_STATE: keep Wi-Fi from dropping into
 # power-save once the screen goes off.
@@ -35,6 +39,9 @@ PERMISSIONS = [
     "android.permission.INTERNET",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+    "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
     "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING",
     "android.permission.WAKE_LOCK",
     "android.permission.ACCESS_WIFI_STATE",

@@ -93,6 +93,16 @@ class SettingsSheet(host: SheetHost, private val forms: SiteForms) : Sheet(host)
                     Strings.format(language, "background_watch_stale", ago)
                 }
             }
+        val watchdog = state.watchdogCount()
+        val watchdogText = if (watchdog <= 0) null
+            else Strings.format(
+                language,
+                "background_watchdog",
+                watchdog,
+                elapsedText(maxOf(state.watchdogLastAt(), last)),
+            )
+        val fgs = state.foregroundType()
+        val fgsText = if (fgs == 0) null else Strings.format(language, "background_fgs_type", "0x" + fgs.toString(16))
         val status = Rows.option(
             context,
             t("watch_title"),
@@ -111,17 +121,25 @@ class SettingsSheet(host: SheetHost, private val forms: SiteForms) : Sheet(host)
             }
             host.closeSheets()
         }
+        val diagnostics = if (watchdogText == null && fgsText == null) null else Rows.option(
+            context,
+            t("background_diagnostics"),
+            listOfNotNull(watchdogText, fgsText).joinToString(" · "),
+            leading = Style.icon(context, LineIcon.SETTINGS, 16, Style.color(context, R.color.shell_muted)),
+        ) { host.closeSheets() }
         val test = Rows.option(
             context,
             t("background_test_notify"),
-            t("background_test_sent"),
+            if (BackgroundSettings.notificationsEnabled(context)) t("background_test_sent")
+            else t("background_notifications_off"),
             leading = Style.icon(context, LineIcon.SETTINGS, 16, Style.color(context, R.color.shell_muted)),
         ) {
             SessionNotifications(context).ensureChannel()
             SessionNotifications(context).test()
             host.closeSheets()
         }
-        return group(status, test).also {
+        val rows = listOfNotNull(status, diagnostics, test)
+        return group(*rows.toTypedArray()).also {
             // Give the rows the same spacing as the other groups.
             (it.layoutParams as? LinearLayout.LayoutParams)?.topMargin = Style.dp(context, 8)
         }

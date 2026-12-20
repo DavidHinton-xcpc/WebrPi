@@ -8,6 +8,21 @@
     <!-- The session watch runs as a foreground service so that it is not
          frozen with the app once the screen goes off. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Foreground service types for the session watch. The watch keeps a
+         node connection open and re-reads the session list so a finished or
+         interrupted run reaches the shade. specialUse is the catch-all type
+         for a continuing task with no time limit (unlike dataSync's 6 h).
+         connectedDevice is also declared because it needs only the Wi-Fi
+         permissions already used for the Wi-Fi lock, and some vendor
+         containers recognise it while freezing unknown service types.
+         mediaPlayback is declared because it maps to the HarmonyOS
+         audioPlayback continuous task in the Droitong container; the service
+         keeps a silent AudioTrack active so the type is truthful and falls
+         back to connectedDevice/specialUse/remoteMessaging if the system
+         refuses it. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <!-- Keeps the CPU awake between the live stream's 15 s keep-alives, so a
          suspended CPU does not stall the watcher on the screen-off path. -->
@@ -37,7 +52,11 @@
             android:name=".SessionWatchService"
             android:exported="false"
             android:stopWithTask="false"
-            android:foregroundServiceType="remoteMessaging" />
+            android:foregroundServiceType="mediaPlayback|connectedDevice|specialUse|remoteMessaging">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="session_notifications_watch" />
+        </service>
         <!-- Watchdog alarm and notification action: wakes the watcher when the
              foreground service was frozen or stopped. Internal only. -->
         <receiver

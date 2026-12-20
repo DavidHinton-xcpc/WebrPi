@@ -31,10 +31,15 @@ class StringsTest {
             }
             // The vendor guidance intentionally has no placeholder; the status
             // rows put the elapsed text into one.
-            assertEquals(0, Regex("%[sd]").findAll(Strings[language, "background_vendor"]).count())
-            for (key in listOf("background_watch_alive", "background_watch_stale")) {
+            for (key in listOf("background_vendor", "background_vendor_harmony", "background_harmony_title",
+                "background_diagnostics")) {
+                assertEquals(key, 0, Regex("%[sd]").findAll(Strings[language, key]).count())
+            }
+            for (key in listOf("background_watch_alive", "background_watch_stale", "background_fgs_type")) {
                 assertEquals(key, 1, Regex("%s").findAll(Strings[language, key]).count())
             }
+            assertEquals(1, Regex("%d").findAll(Strings[language, "background_watchdog"]).count())
+            assertEquals(1, Regex("%s").findAll(Strings[language, "background_watchdog"]).count())
             assertEquals(0, Regex("%[sd]").findAll(Strings[language, "background_test_sent"]).count())
         }
     }

@@ -64,6 +64,15 @@ class SettlementTracker {
     // reported when it ends.
     private val seen = HashMap<String, Observed>()
     private var primed = false
+    /**
+     * Wall-clock time of the first successful list read. A session absent
+     * from that baseline and later appearing already settled is a run that
+     * started and ended while this watcher was running (or frozen) only if
+     * its end time is not older than the baseline. The five-minute grace
+     * absorbs ordinary clock skew between the phone and the node without
+     * replaying yesterday's sessions after a fresh install.
+     */
+    private var primedAt = 0L
 
     /** True once one list has been read; before that the next read is the baseline. */
     val isPrimed: Boolean get() = primed
@@ -72,6 +81,7 @@ class SettlementTracker {
     fun reset() {
         seen.clear()
         primed = false
+        primedAt = 0L
     }
 
     /**
@@ -81,7 +91,8 @@ class SettlementTracker {
      * was gone are reported) rather than a fresh baseline.
      */
     fun snapshot(): String {
-        val out = StringBuilder("{\"primed\":").append(primed).append(",\"sessions\":[")
+        val out = StringBuilder("{\"primed\":").append(primed)
+            .append(",\"primedAt\":").append(primedAt).append(",\"sessions\":[")
         var first = true
         for ((id, entry) in seen) {
             if (!first) out.append(',')
@@ -105,6 +116,10 @@ class SettlementTracker {
     fun restore(snapshot: String): Boolean {
         val root = Json.parse(snapshot)?.takeIf { it.isObject } ?: return false
         val wasPrimed = root.bool("primed") ?: return false
+        // Snapshots from 0.2.39 and earlier lack primedAt. Keep the restored
+        // baseline, mark the time unknown, and fill it in on the next update
+        // so very old sessions are still not replayed.
+        val restoredPrimedAt = root.number("primedAt")?.toLong() ?: -1L
         val rows = root.get("sessions")?.takeIf { it.isArray } ?: return false
         val restored = HashMap<String, Observed>()
         for (row in rows.elements()) {
@@ -121,6 +136,7 @@ class SettlementTracker {
         seen.clear()
         seen.putAll(restored)
         primed = wasPrimed
+        primedAt = if (wasPrimed) restoredPrimedAt else 0L
         return true
     }
 
@@ -144,14 +160,22 @@ class SettlementTracker {
      * only records the baseline and returns nothing, so runs that ended while
      * nothing was watching are not replayed.
      */
-    fun update(sessionsJson: String): List<Settlement> {
+    fun update(sessionsJson: String, now: Long = System.currentTimeMillis()): List<Settlement> {
         val sessions = SessionList.parse(sessionsJson) ?: return emptyList()
+        if (primed && primedAt < 0L) primedAt = now
         val out = ArrayList<Settlement>()
         for ((id, row) in sessions) {
             val before = seen[id]
             val waiting = row.status == AWAITING_INPUT
             val active = row.status in ACTIVE_STATUSES
             val endedAt = row.endedAt
+            // A session absent from the baseline that now appears already
+            // carrying a turn-end time after the baseline began is a run that
+            // started and ended between reads, or while the watcher was
+            // frozen. The old code treated every first sighting as existing
+            // before the watch and silently lost these short runs.
+            val appearedAfterBaseline = primed && before == null && endedAt != null &&
+                primedAt >= 0L && endedAt >= primedAt - CLOCK_SKEW_MS
             // A new end time is how a run's end shows up. It also means the
             // next run, if one has already started, is a fresh one to report.
             val newEnd = primed && before != null && endedAt != null && endedAt != before.endedAt
@@ -160,9 +184,16 @@ class SettlementTracker {
             var endedAnnounced = if (fresh) false else before.endedAnnounced
             // Also an ending when seen directly: the session was on a run and
             // no longer is, even if the node left the end time as it was.
-            val ended = primed && before != null && !endedAnnounced &&
-                (newEnd || (before.active && !active))
-            val paused = primed && before != null && !before.awaitingInput && waiting && !waitingAnnounced
+            val ended = primed && !endedAnnounced && (
+                appearedAfterBaseline ||
+                (before != null && (newEnd || (before.active && !active)))
+            )
+            // A brand-new session that is already waiting for the user after
+            // the baseline is also worth surfacing; one present in the first
+            // baseline is old news and stays silent. A session first seen
+            // already settled is an ended run (counted above), not a pause.
+            val paused = primed && waiting && !waitingAnnounced &&
+                ((before != null && !before.awaitingInput) || (before == null && !ended))
             if (ended) endedAnnounced = true
             if (paused) waitingAnnounced = true
             seen[id] = Observed(active, waiting, endedAt, waitingAnnounced, endedAnnounced)
@@ -177,6 +208,7 @@ class SettlementTracker {
                 awaitingInput = paused,
             )
         }
+        if (!primed) primedAt = now
         primed = true
         return out
     }
@@ -185,6 +217,8 @@ class SettlementTracker {
         const val AWAITING_INPUT = "awaiting_input"
         val ACTIVE_STATUSES = setOf("running", "starting", AWAITING_INPUT)
         val FAILED_OUTCOMES = setOf("failed", "error", "interrupted", "aborted", "stopped")
+        /** Tolerance for clock differences between the phone and the node. */
+        private const val CLOCK_SKEW_MS = 5 * 60_000L
     }
 }
 

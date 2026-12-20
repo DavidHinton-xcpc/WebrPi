@@ -15,6 +15,9 @@ targetSdkVersion:'35'
 uses-permission: name='android.permission.INTERNET'
 uses-permission: name='android.permission.POST_NOTIFICATIONS'
 uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'
 uses-permission: name='android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING'
 uses-permission: name='android.permission.WAKE_LOCK'
 uses-permission: name='android.permission.ACCESS_WIFI_STATE'
@@ -47,7 +50,7 @@ class PackageContract(unittest.TestCase):
         # The watcher would be started as a foreground service without the
         # permission to: the system would throw at runtime.
         missing = BADGING.replace(
-            "uses-permission: name='android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING'\n", "")
+            "uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'\n", "")
         with self.assertRaises(ValueError):
             apk.check_badging(missing, "release", "0.1.1", 2)
 
