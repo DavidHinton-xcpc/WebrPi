@@ -32,11 +32,7 @@ class SettingsSheet(host: SheetHost, private val forms: SiteForms) : Sheet(host)
         ))
         body.addView(Rows.caption(context, t("background")))
         body.addView(backgroundGroup())
-        body.addView(Style.text(context, t("background_vendor"), 11f, Style.color(context, R.color.shell_muted)).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(Style.dp(context, 8), Style.dp(context, 8), Style.dp(context, 8), 0)
-            }
-        })
+        body.addView(statusGroup())
     }
 
     /**
@@ -69,7 +65,78 @@ class SettingsSheet(host: SheetHost, private val forms: SiteForms) : Sheet(host)
                 Style.color(context, if (notifyOn) R.color.status_online else R.color.danger),
             ),
         ) { host.closeSheets(onClosed = { BackgroundSettings.openNotificationSettings(context) }) }
-        return group(battery, notifications)
+        val startup = Rows.option(
+            context,
+            t("background_startup"),
+            if (BackgroundSettings.isHuaweiFamily()) t("background_vendor") else t("background_startup_hint"),
+            leading = Style.icon(context, LineIcon.SETTINGS, 16, Style.color(context, R.color.shell_muted)),
+        ) { host.closeSheets(onClosed = { BackgroundSettings.openVendorStartupSettings(context) }) }
+        return group(battery, notifications, startup)
+    }
+
+    /**
+     * Live diagnostics and two actions: read the node now, or post a test
+     * notification so the user can tell a silent channel from a dead watcher.
+     * The row subtitles read fresh on every sheet open; the sheet is dismissed
+     * before either action so the next open shows the new state.
+     */
+    private fun statusGroup(): View {
+        val state = SessionWatchState(context)
+        val last = state.lastCheckedAt()
+        val running = SessionWatchService.isRunning()
+        val statusText = if (last == 0L) t("watch_waiting")
+            else {
+                val ago = elapsedText(last)
+                if (running && System.currentTimeMillis() - last < 120_000L) {
+                    Strings.format(language, "background_watch_alive", ago)
+                } else {
+                    Strings.format(language, "background_watch_stale", ago)
+                }
+            }
+        val status = Rows.option(
+            context,
+            t("watch_title"),
+            statusText,
+            leading = Style.icon(
+                context,
+                if (running) LineIcon.CHECK else LineIcon.SETTINGS,
+                16,
+                Style.color(context, if (running) R.color.status_online else R.color.shell_muted),
+            ),
+        ) {
+            // Tapping runs one immediate check, then rebuilds the sheet.
+            origin(host)?.let { target ->
+                Thread({ SessionNotifier.checkOnce(context.applicationContext, target) }, "rpi-session-sheet-check")
+                    .apply { isDaemon = true }.start()
+            }
+            host.closeSheets()
+        }
+        val test = Rows.option(
+            context,
+            t("background_test_notify"),
+            t("background_test_sent"),
+            leading = Style.icon(context, LineIcon.SETTINGS, 16, Style.color(context, R.color.shell_muted)),
+        ) {
+            SessionNotifications(context).ensureChannel()
+            SessionNotifications(context).test()
+            host.closeSheets()
+        }
+        return group(status, test).also {
+            // Give the rows the same spacing as the other groups.
+            (it.layoutParams as? LinearLayout.LayoutParams)?.topMargin = Style.dp(context, 8)
+        }
+    }
+
+    private fun origin(host: SheetHost): String? = host.store.selectedOrigin()
+
+    /** Coarse elapsed text for status rows; matches the standing notification. */
+    private fun elapsedText(then: Long): String {
+        val minutes = (System.currentTimeMillis() - then) / 60_000
+        return when {
+            minutes < 1 -> t("watch_under_minute")
+            minutes < 60 -> Strings.format(language, "watch_minutes", minutes.toInt())
+            else -> Strings.format(language, "watch_hours", (minutes / 60).toInt())
+        }
     }
 
     /**

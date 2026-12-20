@@ -14,6 +14,8 @@
     <string name="session_ongoing_name">后台会话监听</string>
     <string name="session_notification_permission">允许通知后，会话完成或中断时会像短信一样提醒你。</string>
     <string name="session_notification_denied">通知未开启，会话完成时不会提醒。可在系统设置中为 WebrPi 开启通知。</string>
+    <string name="session_test_title">测试通知</string>
+    <string name="session_test_text">通知栏能显示这条消息，会话提醒就能送达。</string>
 
     <!-- Download notifications (system notification shade) -->
     <string name="download_channel_name">文件下载</string>

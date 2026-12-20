@@ -19,16 +19,19 @@ object SessionWatchAlarm {
     private const val REQUEST_CODE = 7102
 
     /** How often the watchdog wakes the watcher while the screen is off. */
-    const val INTERVAL_MS = 5 * 60_000L
+    const val INTERVAL_MS = 2 * 60_000L
 
     fun schedule(context: Context) {
         val app = context.applicationContext
         val manager = app.getSystemService(AlarmManager::class.java) ?: return
         val trigger = SystemClock.elapsedRealtime() + INTERVAL_MS
+        val operation = pending(app)
+        // Allow-while-idle needs no special access and fires even in Doze,
+        // though the system spaces it out to its own maintenance intervals.
         try {
-            manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, pending(app))
+            manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, operation)
         } catch (_: SecurityException) {
-            manager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, pending(app))
+            manager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, operation)
         }
     }
 

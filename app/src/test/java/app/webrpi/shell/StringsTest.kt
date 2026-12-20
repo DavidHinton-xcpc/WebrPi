@@ -26,9 +26,16 @@ class StringsTest {
             assertEquals(1, Regex("%d").findAll(Strings[language, "watch_minutes"]).count())
             assertEquals(1, Regex("%s").findAll(Strings[language, "watch_late"]).count())
             // The background section has no accidental placeholders.
-            for (key in listOf("background_battery_on", "background_battery_off", "background_vendor")) {
+            for (key in listOf("background_battery_on", "background_battery_off", "background_startup_hint")) {
                 assertEquals(key, 0, Regex("%[sd]").findAll(Strings[language, key]).count())
             }
+            // The vendor guidance intentionally has no placeholder; the status
+            // rows put the elapsed text into one.
+            assertEquals(0, Regex("%[sd]").findAll(Strings[language, "background_vendor"]).count())
+            for (key in listOf("background_watch_alive", "background_watch_stale")) {
+                assertEquals(key, 1, Regex("%s").findAll(Strings[language, key]).count())
+            }
+            assertEquals(0, Regex("%[sd]").findAll(Strings[language, "background_test_sent"]).count())
         }
     }
 

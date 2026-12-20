@@ -1113,6 +1113,16 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         web?.onResume()
         refreshStatus()
         requestNotificationPermission()
+        // Returning to the app is the moment the phone most likely lets a
+        // background app run again. Ask the watch to read now and refresh the
+        // standing notification; if the service is gone, do the one read here
+        // so runs that settled while the system held the app back are caught up.
+        origin?.let { target ->
+            if (!SessionWatchService.poke()) {
+                Thread({ SessionNotifier.checkOnce(applicationContext, target) }, "rpi-session-resume-check")
+                    .apply { isDaemon = true }.start()
+            }
+        }
     }
 
     override fun onStart() {

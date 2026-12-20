@@ -27,11 +27,14 @@ import android.util.Log
  *
  * `remoteMessaging` is the type for a continuing connection that relays
  * messages between devices. It has no time limit, unlike `dataSync`, which
- * the system stops after six hours in the background.
+ * the system stops after six hours in the background. The node's live
+ * stream is read on a foreground thread and refreshed from keep-alives, so the
+ * service is not relying on the stream alone to notice a finished run.
  *
  * A foreground service alone does not survive every vendor's background
  * policy (HarmonyOS and EMUI are known to freeze even these once the task is
- * swiped away). Three things back it up:
+ * swiped away, unless the user lets the app run in the background). Three
+ * things back it up:
  *  - `stopWithTask="false"` plus no `stopSelf()` in [onTaskRemoved]: the
  *    service outlives the task, so swiping the app away does not end it;
  *  - a partial wake lock held while the watch is on, so the CPU is not put
@@ -50,7 +53,13 @@ class SessionWatchService : Service() {
     /** Re-posts the standing notification with how long ago the last check was. */
     private val refresh = object : Runnable {
         override fun run() {
-            if (origin.isNotEmpty()) startInForeground()
+            if (origin.isNotEmpty()) {
+                try {
+                    startInForeground()
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "ongoing notification refresh failed: ${error.javaClass.simpleName}")
+                }
+            }
             main.postDelayed(this, REFRESH_MS)
         }
     }
@@ -182,7 +191,10 @@ class SessionWatchService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val language = ShellLanguage.current
-        val last = notifier?.lastCheckedAt ?: 0L
+        // Prefer the persisted time: after a process restart the in-memory
+        // value is 0 until the first read, but the user should see how stale
+        // the watch actually was while it was gone.
+        val last = maxOf(notifier?.lastCheckedAt ?: 0L, SessionWatchState(this).lastCheckedAt())
         val text = when {
             // Wall-clock time, so a stretch of being frozen shows up as a
             // gap rather than as no time having passed.
@@ -222,7 +234,11 @@ class SessionWatchService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (origin.isNotEmpty()) {
             SessionWatchAlarm.schedule(this)
-            startInForeground()
+            try {
+                startInForeground()
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "could not refresh notification after task removal: ${error.javaClass.simpleName}")
+            }
         }
         super.onTaskRemoved(rootIntent)
     }
@@ -291,12 +307,19 @@ class SessionWatchService : Service() {
             app.stopService(Intent(app, SessionWatchService::class.java))
         }
 
+        /** Whether the foreground watch service instance is alive in this process. */
+        fun isRunning(): Boolean = instance != null
+
         /** Asks the running service to read the list now; true when it is running. */
         fun poke(): Boolean {
             val running = instance ?: return false
             running.main.post {
                 running.notifier?.poke()
-                running.startInForeground()
+                try {
+                    running.startInForeground()
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "poke could not refresh notification: ${error.javaClass.simpleName}")
+                }
             }
             return true
         }

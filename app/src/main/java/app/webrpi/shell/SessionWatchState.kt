@@ -3,14 +3,20 @@ package app.webrpi.shell
 import android.content.Context
 
 /**
- * What survives the watcher's process: the node it follows and the
- * settlement state it last persisted.
+ * What survives the watcher's process: the node it follows, the settlement
+ * state it last persisted, and the wall-clock time of the last successful
+ * check.
  *
  * The settlement snapshot is what lets a restarted watcher catch up on runs
  * that ended while the process was gone. Without it the first read after a
  * restart is a fresh baseline and those runs are never reported. The node is
  * kept in the same file the foreground service used before, so an install
  * that updates over an older version keeps watching the same site.
+ *
+ * The check time is kept here, not only in memory, so the app can tell the
+ * user when the watch was last alive after the system froze or killed it,
+ * and can decide on resume whether a gap was long enough that runs may have
+ * settled unseen.
  *
  * Uses the application context only: the watcher outlives every activity.
  */
@@ -27,7 +33,7 @@ internal class SessionWatchState(context: Context) {
      */
     fun setOrigin(origin: String) {
         if (origin() == origin) return
-        preferences.edit().putString(KEY_ORIGIN, origin).remove(KEY_TRACKER).commit()
+        preferences.edit().putString(KEY_ORIGIN, origin).remove(KEY_TRACKER).remove(KEY_LAST_CHECK).commit()
     }
 
     fun tracker(): String? = preferences.getString(KEY_TRACKER, null)
@@ -42,6 +48,15 @@ internal class SessionWatchState(context: Context) {
         preferences.edit().putString(KEY_TRACKER, snapshot).commit()
     }
 
+    /** Wall-clock time of the last successful session-list read, or 0. */
+    fun lastCheckedAt(): Long = preferences.getLong(KEY_LAST_CHECK, 0L)
+
+    /** Records a successful read. Applied asynchronously; status only. */
+    fun setLastCheckedAt(wallClockMillis: Long) {
+        if (preferences.getLong(KEY_LAST_CHECK, 0L) == wallClockMillis) return
+        preferences.edit().putLong(KEY_LAST_CHECK, wallClockMillis).apply()
+    }
+
     /** Forgets the watch entirely: used only when the user removes the watch. */
     fun clear() {
         preferences.edit().clear().apply()
@@ -51,5 +66,6 @@ internal class SessionWatchState(context: Context) {
         const val PREFERENCES = "session_watch"
         private const val KEY_ORIGIN = "origin"
         private const val KEY_TRACKER = "tracker"
+        private const val KEY_LAST_CHECK = "last_check"
     }
 }

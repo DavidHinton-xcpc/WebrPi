@@ -23,8 +23,14 @@ class SessionWatchAlarmReceiver : BroadcastReceiver() {
         if (origin.isBlank()) return
         // Re-arm first, so a failure below cannot end the watchdog.
         SessionWatchAlarm.schedule(app)
-        if (SessionWatchService.poke()) return
-        if (SessionWatchService.start(app, origin)) return
+        if (SessionWatchService.poke()) {
+            Log.i(TAG, "watchdog poked the running service")
+            return
+        }
+        if (SessionWatchService.start(app, origin)) {
+            Log.i(TAG, "watchdog restarted the foreground service")
+            return
+        }
         // The system refused a foreground-service start from the background
         // (Android 12+). One read with short timeouts still reports a run
         // that ended since the last check.

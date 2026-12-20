@@ -3,10 +3,9 @@ package app.webrpi.shell
 import android.content.Context
 import android.util.Log
 import android.webkit.CookieManager
-import java.io.BufferedReader
 import java.io.IOException
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,10 +29,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    `lastTurnEndedAt` and `latestSettlement`.
  *
  * The stream only decides when the list is read; it is never relied on for
- * what is reported. The list is re-read on a `sessions_changed` event and on
- * every keep-alive comment, so a run that begins and ends between two events
- * is still seen, and a stream that silently stops delivering events can only
- * delay a report by about one keep-alive interval (15 s).
+ * what is reported. The list is re-read on a `sessions_changed` event, on
+ * every keep-alive comment, and on the socket read timeout when a stream
+ * stays silent. That way a run that begins and ends between two events is
+ * still seen, and a stream that stops delivering events only delays a report
+ * by one refresh interval (about 15-18 s).
  *
  * The tracker state is persisted through [SessionWatchState], so a watcher
  * that the system kills and restarts (or a one-shot watchdog check) keeps its
@@ -45,8 +45,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class SessionNotifier(private val context: Context, private val notifications: SessionNotifications) {
     private val started = AtomicBoolean(false)
-    /** Guards [base], the tracker, the persisted snapshot, and [pause]. */
-    private val gate = Object()
+    // All state below is guarded by the companion GATE, shared by every
+    // notifier instance: the service loop and a one-shot watchdog check can
+    // otherwise read the same snapshot, both announce it, and overwrite each
+    // other's baseline.
     private val tracker = SettlementTracker()
     private val state = SessionWatchState(context)
     private var base = ""
@@ -55,6 +57,8 @@ class SessionNotifier(private val context: Context, private val notifications: S
     @Volatile private var stream: HttpURLConnection? = null
     /** Set by [poke]: the next pause returns at once so the list is read now. */
     @Volatile private var poked = false
+    /** Set by [poke]: the open stream should return for an immediate read. */
+    @Volatile private var pokedStream = false
 
     /**
      * Wall-clock time of the last successful read of the session list, in
@@ -71,7 +75,7 @@ class SessionNotifier(private val context: Context, private val notifications: S
     fun start(origin: String) {
         val next = origin.trimEnd('/')
         val retarget: Boolean
-        synchronized(gate) {
+        synchronized(GATE) {
             retarget = base != next
             if (retarget) {
                 base = next
@@ -85,8 +89,16 @@ class SessionNotifier(private val context: Context, private val notifications: S
             }
         }
         if (started.get()) {
-            if (retarget) poke()
-            return
+            // A previous loop that died on an unexpected error must not leave
+            // the service alive with nobody reading the list.
+            if (thread?.isAlive != true) {
+                started.set(false)
+            } else {
+                // Any start/re-entry asks the live loop for an immediate read,
+                // so returning to the app or a watchdog nudge catches up at once.
+                poke()
+                return
+            }
         }
         if (!started.compareAndSet(false, true)) return
         notifications.ensureChannel()
@@ -95,44 +107,53 @@ class SessionNotifier(private val context: Context, private val notifications: S
 
     fun stop() {
         if (!started.compareAndSet(true, false)) return
-        synchronized(gate) {
+        synchronized(GATE) {
             base = ""
-            gate.notifyAll()
+            GATE.notifyAll()
         }
         stream?.disconnect()
     }
 
-    /** Asks the running loop to reconnect and read the list now. */
+    /** Asks the running loop to read the list now without dropping the stream. */
     fun poke() {
         poked = true
+        pokedStream = true
         stream?.disconnect()
-        synchronized(gate) { gate.notifyAll() }
+        synchronized(GATE) { GATE.notifyAll() }
     }
 
     private fun run() {
         var announcedWait = false
         while (started.get()) {
-            val target = synchronized(gate) { base }
-            if (target.isEmpty()) {
-                if (!pause(1_000)) return
-                continue
-            }
-            val sessions = readSessions(target)
-            if (sessions == null) {
-                // Not signed in yet (401), or the node is unreachable. A
-                // baseline taken now would be wrong, so wait and try again;
-                // a poked read (the "check now" action) returns at once.
-                if (!announcedWait) {
-                    announcedWait = true
-                    Log.i(TAG, "session list not readable yet; waiting for sign-in or network")
+            try {
+                val target = synchronized(GATE) { base }
+                if (target.isEmpty()) {
+                    if (!pause(1_000)) return
+                    continue
                 }
+                val sessions = readSessions(target)
+                if (sessions == null) {
+                    // Not signed in yet (401), or the node is unreachable. A
+                    // baseline taken now would be wrong, so wait and try again;
+                    // a poked read (the "check now" action) returns at once.
+                    if (!announcedWait) {
+                        announcedWait = true
+                        Log.w(TAG, "session list not readable yet; waiting for sign-in or network")
+                    }
+                    if (!pause(RETRY_MS)) return
+                    continue
+                }
+                announcedWait = false
+                apply(target, sessions)
+                waitForChange(target)
+                if (!pause(RECONNECT_MS)) return
+            } catch (error: Throwable) {
+                // A worker thread cannot report an uncaught exception to
+                // anyone; without this catch it would simply die and leave the
+                // foreground service posting a stale "watching" notification.
+                Log.e(TAG, "session watch loop failed; retrying", error)
                 if (!pause(RETRY_MS)) return
-                continue
             }
-            announcedWait = false
-            apply(target, sessions)
-            waitForChange(target)
-            if (!pause(RECONNECT_MS)) return
         }
     }
 
@@ -143,7 +164,16 @@ class SessionNotifier(private val context: Context, private val notifications: S
      * and the next refresh succeeds.
      */
     private fun refresh(target: String) {
-        val sessions = readSessions(target) ?: return
+        val sessions = try {
+            readSessions(target)
+        } catch (error: Throwable) {
+            Log.e(TAG, "session list refresh threw", error)
+            null
+        }
+        if (sessions == null) {
+            Log.w(TAG, "session list refresh failed")
+            return
+        }
         apply(target, sessions)
     }
 
@@ -154,10 +184,12 @@ class SessionNotifier(private val context: Context, private val notifications: S
      * the same run again when it restarts.
      */
     private fun apply(target: String, sessions: String) {
-        val events = synchronized(gate) {
+        val events = synchronized(GATE) {
             // The node may have been changed while the read was in flight.
             if (base != target) return@synchronized emptyList()
-            lastCheckedAt = System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            lastCheckedAt = now
+            state.setLastCheckedAt(now)
             // The persisted snapshot is the single source of truth, so a
             // long-lived watcher and a one-shot watchdog check never announce
             // the same run twice.
@@ -169,8 +201,15 @@ class SessionNotifier(private val context: Context, private val notifications: S
             if (!wasPrimed) Log.i(TAG, "watching $target")
             next
         }
+        if (events.isNotEmpty()) Log.i(TAG, "session settlements to report: ${events.size}")
         // NotificationManager is safe to call from this worker thread.
-        events.forEach { notifications.notify(it) }
+        events.forEach { event ->
+            try {
+                notifications.notify(event)
+            } catch (error: Throwable) {
+                Log.e(TAG, "could not post notification", error)
+            }
+        }
     }
 
     /** One session list document, or null when it cannot be read. */
@@ -194,48 +233,53 @@ class SessionNotifier(private val context: Context, private val notifications: S
      * or the link stops delivering anything.
      *
      * The stream is only a way to wake up promptly; the session list read
-     * after it is what decides what to report. So this is bounded however the
-     * stream behaves, and the caller re-reads the list every time it returns.
-     *
-     * On a mobile network the stream is not dependable. Looking at what
-     * actually reached a phone: the same build alternated between the first
-     * event arriving at once and nothing at all arriving before an
-     * intermediary cut the connection at 60 s. During such a stretch the list
-     * was only re-read when that cut happened, and a run that began and ended
-     * inside it was never seen. Every keep-alive comment therefore refreshes
-     * the list on the same connection, and the read timeout is kept close to
-     * the keep-alive interval (15 s) so a silent stream costs about that much
-     * and no more.
+     * after it is what decides what to report. A read timeout means the
+     * connection is open but silent: refresh on the same connection instead
+     * of tearing it down, because on a mobile network agents and proxies can
+     * hold the socket open while no keep-alive or event is delivered. A named
+     * event refreshes in place too: the node greets every new stream with
+     * `sessions_changed`, so reconnecting on each event would be a tight
+     * reconnect loop. Only a closed/failed stream reconnects.
      */
     private fun waitForChange(target: String) {
-        val connection = connect(target + PATH_LIVE, "text/event-stream", STALE_MS, CONNECT_TIMEOUT_MS)
+        val connection = connect(target + PATH_LIVE, "text/event-stream", STREAM_TIMEOUT_MS, CONNECT_TIMEOUT_MS)
         stream = connection
+        pokedStream = false
         try {
             if (connection.responseCode != 200) {
                 pause(RETRY_MS)
                 return
             }
-            val reader = BufferedReader(InputStreamReader(connection.inputStream, StandardCharsets.UTF_8), 4096)
+            val reader = connection.inputStream.bufferedReader(StandardCharsets.UTF_8)
             val sse = SseReader.from(reader)
             while (started.get()) {
-                when (sse.next()) {
-                    // A named event: the registry moved. Refresh and reconnect
-                    // as before, so a stream that dies after an event is
-                    // reopened fresh.
-                    is SseReader.Frame.Event -> {
-                        refresh(target)
-                        return
-                    }
-                    // Keep-alive: the stream is alive, and 15 s have passed.
-                    // Time to read the list in case an event was missed.
+                val frame = try {
+                    sse.next()
+                } catch (_: SocketTimeoutException) {
+                    // Silent stream: the socket is still open, but no event
+                    // or keep-alive arrived. Refresh on the same connection
+                    // instead of tearing it down (reconnecting would also
+                    // replay the node's greeting `sessions_changed` event).
+                    refresh(target)
+                    if (pokedStream) return
+                    continue
+                }
+                when (frame) {
+                    // The node greets every stream with `sessions_changed`
+                    // and sends another on each change. Refresh in place; do
+                    // not reconnect on every event or a greeting would cause
+                    // an endless reopen loop.
+                    is SseReader.Frame.Event -> refresh(target)
+                    // 15 s keep-alive comment: refresh in case an event was lost.
                     SseReader.Frame.KeepAlive -> refresh(target)
                     SseReader.Frame.End -> return
                 }
+                if (pokedStream) return
             }
-        } catch (cause: IOException) {
+        } catch (_: IOException) {
             // Dropped link or a stopped watcher. The loop reconnects.
         } finally {
-            stream = null
+            if (stream === connection) stream = null
             connection.disconnect()
         }
     }
@@ -260,7 +304,7 @@ class SessionNotifier(private val context: Context, private val notifications: S
             val left = deadline - System.currentTimeMillis()
             if (left <= 0) return true
             try {
-                synchronized(gate) { gate.wait(left.coerceAtLeast(1)) }
+                synchronized(GATE) { GATE.wait(left.coerceAtLeast(1)) }
             } catch (_: InterruptedException) {
                 // Not used for control; loop and re-check.
             }
@@ -270,17 +314,18 @@ class SessionNotifier(private val context: Context, private val notifications: S
 
     companion object {
         /** Serialises tracker updates across the service and one-shot checks. */
-        private val GATE = Any()
+        private val GATE = Object()
 
         private const val TAG = "SessionNotifier"
         private const val PATH_SESSIONS = "/api/v1/sessions"
         private const val PATH_LIVE = "/api/v1/live/events?push=1"
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 20_000
-        /** Nothing received for this long means the stream is not delivering.
-         *  One keep-alive interval plus half of the next. */
-        private const val STALE_MS = 22_000
-        private const val RETRY_MS = 15_000L
+        /** Socket read timeout on the live stream: a little past the node's
+         *  15 s keep-alive, so a silent stream still refreshes about twice a
+         *  minute without tearing the connection down. */
+        private const val STREAM_TIMEOUT_MS = 18_000
+        private const val RETRY_MS = 5_000L
         /** Pause between a stream ending and the list being read again. */
         private const val RECONNECT_MS = 1_000L
 
@@ -301,16 +346,29 @@ class SessionNotifier(private val context: Context, private val notifications: S
             val notifications = SessionNotifications(app)
             notifications.ensureChannel()
             val watcher = SessionNotifier(app, notifications)
-            val sessions = watcher.readSessions(target, ONCE_CONNECT_TIMEOUT_MS, ONCE_READ_TIMEOUT_MS) ?: return
-            val tracker = SettlementTracker()
+            val sessions = watcher.readSessions(target, ONCE_CONNECT_TIMEOUT_MS, ONCE_READ_TIMEOUT_MS)
             val state = SessionWatchState(app)
+            if (sessions == null) {
+                Log.w(TAG, "one-shot check could not read the session list")
+                return
+            }
+            val now = System.currentTimeMillis()
             val events = synchronized(GATE) {
+                state.setLastCheckedAt(now)
+                val tracker = SettlementTracker()
                 state.tracker()?.let { tracker.restore(it) }
                 val next = tracker.update(sessions)
                 state.saveTracker(tracker.snapshot())
                 next
             }
-            events.forEach { notifications.notify(it) }
+            Log.i(TAG, "one-shot check read the session list; ${events.size} new")
+            events.forEach { event ->
+                try {
+                    notifications.notify(event)
+                } catch (error: Throwable) {
+                    Log.e(TAG, "could not post one-shot notification", error)
+                }
+            }
         }
     }
 }
