@@ -6,8 +6,7 @@ import android.content.Intent
 import android.util.Log
 
 /**
- * Wakes the session watch on its watchdog alarm (and on the notification's
- * "Check now" action).
+ * Wakes the session watch on its watchdog alarm.
  *
  * When the foreground service is still running the alarm only asks it to read
  * the session list again. When the service was frozen or killed, the alarm

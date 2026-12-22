@@ -66,7 +66,7 @@ class SessionNotifier(private val context: Context, private val notifications: S
      *
      * Exposed because the watcher can be frozen by the system without any
      * error: the thread is simply not scheduled. The time since this is then
-     * the only sign of it, and the standing notification shows it.
+     * the only sign of it, and the background management sheet shows it.
      */
     @Volatile var lastCheckedAt = 0L
         private set

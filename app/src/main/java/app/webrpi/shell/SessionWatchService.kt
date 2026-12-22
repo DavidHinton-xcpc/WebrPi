@@ -21,6 +21,11 @@ import android.util.Log
 /**
  * Keeps the session watcher running while the app is in the background.
  *
+ * The standing notification is a static “WebrPi watching” marker: Android
+ * requires one for a foreground service, but it does not narrate checks or
+ * refreshes. Session notifications themselves are posted by [SessionNotifier]
+ * whether the app is in front or behind the user.
+ *
  * Without this the system freezes the app's threads and network soon after
  * the screen goes off. Measured on a phone: over two hours the watcher was
  * not polling at all for 53% of the time, in stretches of up to 12 minutes,
@@ -61,20 +66,6 @@ class SessionWatchService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private var silent: AudioTrack? = null
-
-    /** Re-posts the standing notification with how long ago the last check was. */
-    private val refresh = object : Runnable {
-        override fun run() {
-            if (origin.isNotEmpty()) {
-                try {
-                    startInForeground()
-                } catch (error: RuntimeException) {
-                    Log.w(TAG, "ongoing notification refresh failed: ${error.javaClass.simpleName}")
-                }
-            }
-            main.postDelayed(this, REFRESH_MS)
-        }
-    }
 
     override fun onCreate() {
         super.onCreate()
@@ -120,8 +111,6 @@ class SessionWatchService : Service() {
         acquireWakeLock()
         acquireWifiLock()
         notifier?.start(origin)
-        main.removeCallbacks(refresh)
-        main.postDelayed(refresh, REFRESH_MS)
         return START_STICKY
     }
 
@@ -254,31 +243,14 @@ class SessionWatchService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val checkNow = PendingIntent.getBroadcast(
-            this,
-            CHECK_REQUEST_CODE,
-            Intent(this, SessionWatchAlarmReceiver::class.java).setAction(SessionWatchAlarmReceiver.ACTION_CHECK),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
         val language = ShellLanguage.current
-        // Prefer the persisted time: after a process restart the in-memory
-        // value is 0 until the first read, but the user should see how stale
-        // the watch actually was while it was gone.
-        val last = maxOf(notifier?.lastCheckedAt ?: 0L, SessionWatchState(this).lastCheckedAt())
-        val text = when {
-            // Wall-clock time, so a stretch of being frozen shows up as a
-            // gap rather than as no time having passed.
-            last == 0L -> Strings[language, "watch_waiting"]
-            System.currentTimeMillis() - last < FRESH_MS -> Strings[language, "watch_fresh"]
-            else -> Strings.format(language, "watch_late", since(language, last))
-        }
+        // A standing "WebrPi watching" notification, nothing about checks or
+        // refreshes: the only alert that matters is the one posted when a
+        // session finishes, stops, or waits for the user.
         val builder = Notification.Builder(this, ONGOING_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_session_notification)
-            .setContentTitle(Strings[language, "watch_title"])
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentTitle(Strings[language, "watch_ongoing"])
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, Strings[language, "watch_check_now"], checkNow).build())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
@@ -339,18 +311,7 @@ class SessionWatchService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
-    /** "3 minutes", "over an hour": coarse on purpose, it only needs to show a gap. */
-    private fun since(language: String, then: Long): String {
-        val minutes = (System.currentTimeMillis() - then) / 60_000
-        return when {
-            minutes < 1 -> Strings[language, "watch_under_minute"]
-            minutes < 60 -> Strings.format(language, "watch_minutes", minutes.toInt())
-            else -> Strings.format(language, "watch_hours", (minutes / 60).toInt())
-        }
-    }
-
     override fun onDestroy() {
-        main.removeCallbacks(refresh)
         notifier?.stop()
         releaseSilentPlayback()
         releaseWakeLock()
@@ -366,13 +327,8 @@ class SessionWatchService : Service() {
     companion object {
         private const val TAG = "SessionWatchService"
         private const val NOTIFICATION_ID = 7101
-        private const val CHECK_REQUEST_CODE = 7103
-        /** How often the standing notification is re-posted. */
-        private const val REFRESH_MS = 15_000L
         /** Sample rate of the inaudible AudioTrack; 8 kHz mono silence. */
         private const val SAMPLE_RATE = 8_000
-        /** A check this recent counts as current. */
-        private const val FRESH_MS = 45_000L
         const val ONGOING_CHANNEL_ID = "session_watch_v2"
         private const val LEGACY_ONGOING_CHANNEL_ID = "session_watch"
         const val EXTRA_ORIGIN = "app.webrpi.shell.EXTRA_ORIGIN"
