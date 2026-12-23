@@ -32,28 +32,14 @@ class SettingsSheet(host: SheetHost, private val forms: SiteForms) : Sheet(host)
             },
         ))
         body.addView(Rows.caption(context, t("background")))
-        val summary = backgroundSummary()
         body.addView(group(
             Rows.option(
                 context,
                 t("background_manage"),
-                summary,
+                t("background_manage_hint"),
                 leading = Style.icon(context, LineIcon.SETTINGS, 16, Style.color(context, R.color.shell_muted)),
             ) { host.closeSheets(onClosed = { BackgroundSheet(host).show() }) },
         ))
-    }
-
-    /** One line on the settings page; the detail sheet carries the full state. */
-    private fun backgroundSummary(): String {
-        val state = SessionWatchState(context)
-        val last = state.lastCheckedAt()
-        if (last == 0L) return t("background_manage_waiting")
-        val ago = BackgroundSheet.elapsed(language, last)
-        return if (SessionWatchService.isRunning() && System.currentTimeMillis() - last < 120_000L) {
-            Strings.format(language, "background_manage_alive", ago)
-        } else {
-            Strings.format(language, "background_manage_stale", ago)
-        }
     }
 
     /**
