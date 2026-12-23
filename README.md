@@ -25,7 +25,7 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
   - Background survival on HarmonyOS through Droitong is not guaranteed: field logs show the container can still freeze the app while it is in the background. The standing notification is just a quiet “WebrPi 监控中” marker; no check-freshness text or refresh button is shown in the notification or settings.
 - Follows Android day/night mode for native chrome.
 - Sends off-origin HTTP/HTTPS links to the system browser after explicit confirmation; it does not open them inside the WebView.
-- Downloads attachments from the connected site inside the app: the shell fetches the file with the WebView's session cookie, shows progress in the download list and in a notification, and opens or shares the saved file. The toolbar's download button carries the state itself — a ring that fills while a file arrives, a tick when it is saved, a cross when it failed — so a finished download is visible without opening the list. Off-origin downloads keep the browser confirmation.
+- Downloads attachments from the connected site inside the app: the shell fetches the file with the WebView's session cookie, shows progress in the download list and in a notification, and opens or shares the saved file. The in-app download list shows up to three rows at a time and scrolls to the rest. The toolbar's download button carries the state itself — a ring that fills while a file arrives, a tick when it is saved, a cross when it failed — so a finished download is visible without opening the list. Off-origin downloads keep the browser confirmation.
 
 ## What it is not
 
