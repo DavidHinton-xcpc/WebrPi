@@ -22,9 +22,17 @@ class StringsTest {
         for (language in listOf("zh", "en")) {
             assertEquals(1, Regex("%s").findAll(Strings[language, "site_remove_text"]).count())
             assertEquals(1, Regex("%d").findAll(Strings[language, "error_load"]).count())
-            // The staleness text in the standing notification.
-            assertEquals(1, Regex("%d").findAll(Strings[language, "watch_minutes"]).count())
-            assertEquals(1, Regex("%s").findAll(Strings[language, "watch_late"]).count())
+            // The background section has no accidental placeholders.
+            for (key in listOf("background_battery_on", "background_battery_off", "background_startup_hint")) {
+                assertEquals("$language/$key", 0, Regex("%[sd]").findAll(Strings[language, key]).count())
+            }
+            for (key in listOf("background_manage", "background_manage_hint", "background_system", "background_actions")) {
+                assertEquals("$language/$key", 0, Regex("%[sd]").findAll(Strings[language, key]).count())
+            }
+            for (key in listOf("background_vendor", "background_harmony_title")) {
+                assertEquals("$language/$key", 0, Regex("%[sd]").findAll(Strings[language, key]).count())
+            }
+            assertEquals(0, Regex("%[sd]").findAll(Strings[language, "background_test_sent"]).count())
         }
     }
 
@@ -38,13 +46,6 @@ class StringsTest {
         assertEquals("页面加载失败（-6）", Strings.format("zh", "error_load", -6))
         assertEquals("line\nhint", Strings.format("en", "error_with_hint", "line", "hint"))
         assertEquals("移除站点？", Strings.format("zh", "site_remove_title"))
-        // The staleness text nests one formatted string inside another: the
-        // number ends up in the unit phrase, and that inside the sentence.
-        for (language in listOf("zh", "en")) {
-            val late = Strings.format(language, "watch_late", Strings.format(language, "watch_minutes", 7))
-            assertTrue(language, Regex("7 ?(分钟|minutes)").containsMatchIn(late))
-            assertTrue(language, !late.contains('%'))
-        }
         for (language in listOf("zh", "en")) {
             val text = Strings.format(language, "site_remove_text", "Lab")
             assertTrue(text.contains("Lab"))

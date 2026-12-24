@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 
 /**
  * Presentation half of the session watcher: the channel and the notification
@@ -52,7 +53,10 @@ class SessionNotifications(context: Context) {
 
     fun notify(settlement: SettlementTracker.Settlement) {
         val manager = manager ?: return
-        if (!canNotify()) return
+        if (!canNotify()) {
+            Log.w(TAG, "notification suppressed: channels/notifications disabled")
+            return
+        }
         val session = label(settlement)
         val (title, detail) = when {
             settlement.awaitingInput ->
@@ -81,10 +85,41 @@ class SessionNotifications(context: Context) {
             .setStyle(Notification.BigTextStyle().bigText(listOf(detail, body).filter { it.isNotBlank() }.joinToString("\n")))
             .setContentIntent(open)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
+            // No setOnlyAlertOnce: the same session can finish again later
+            // while its previous notification is still in the shade, and a
+            // silent update would look like the app did nothing.
             .setCategory(Notification.CATEGORY_MESSAGE)
-            .setTimeoutAfter(if (settlement.failed) 30 * 60_000L else 15 * 60_000L)
+            // No timeout: a settled run stays until the user taps or swipes it,
+            // matching a messaging app. A timeout silently removed the alert
+            // before the user looked at the phone, which is indistinguishable
+            // from the watcher never firing.
         manager.notify(settlement.sessionId.hashCode(), builder.build())
+        Log.i(TAG, "notified session ${settlement.sessionId.take(8)} outcome=${settlement.outcome} waiting=${settlement.awaitingInput}")
+    }
+
+    /** Posts a diagnostic notification so the user can see whether alerts arrive. */
+    fun test(): Boolean {
+        val manager = manager ?: return false
+        if (!canNotify()) {
+            Log.w(TAG, "test notification suppressed: notifications disabled")
+            return false
+        }
+        val open = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_session_notification)
+            .setContentTitle(context.getString(R.string.session_test_title))
+            .setContentText(context.getString(R.string.session_test_text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+        manager.notify(TEST_NOTIFICATION_ID, builder.build())
+        Log.i(TAG, "test notification posted")
+        return true
     }
 
     /** Session title, else a short stable placeholder derived from its id. */
@@ -92,6 +127,8 @@ class SessionNotifications(context: Context) {
         settlement.title.trim().ifEmpty { settlement.sessionId.take(8) }
 
     companion object {
+        private const val TAG = "SessionNotify"
+        private const val TEST_NOTIFICATION_ID = 0x7e57
         const val CHANNEL_ID = "session_events"
         // Messages: shows a heads-up banner, has sound, and can be silenced
         // by the user with Do Not Disturb, like an SMS.

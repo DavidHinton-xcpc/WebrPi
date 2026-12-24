@@ -17,10 +17,15 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
 - Trusts system and user-installed CAs for private HTTPS nodes without disabling WebView chain verification. No certificate is bundled; install a private gateway's CA in the device trust store once.
 - Keeps cleartext traffic disabled and rejects mixed content.
 - Handles Android Back, refresh, retry, IME/system-bar insets and the system document picker.
-- Reports finished, interrupted, or waiting sessions via Android notifications.
+- Reports finished, interrupted, or waiting sessions via Android notifications, including while the app is in the background or the screen is off:
+  - a foreground service (tries `mediaPlayback` with an inaudible AudioTrack, then `connectedDevice`, `specialUse`, and `remoteMessaging`, keeping the first type the system accepts) keeps the node-wide live stream open and re-reads the session list on every event, on every keep-alive, and when the stream goes silent past its read timeout, so short runs and quiet connections are not missed;
+  - the service survives the task being swiped away (`stopWithTask="false"`), holds a partial wake lock and a Wi-Fi lock while watching, and is backed by a 2-minute allow-while-idle watchdog alarm that re-arms itself and falls back to a one-shot check if Android refuses a background service start;
+  - the settlement baseline and last-check time are persisted, so a restarted or watchdog-checked watcher catches up on runs that ended while it was gone instead of treating them as new baseline; a brand-new session that appears already settled after the baseline is also reported, returning to the app nudges or performs a catch-up read, and the watch restores itself after a reboot or an app update;
+  - Settings → Background has one static “Background management” row; opening it shows battery-optimization, notification, and app-launch shortcuts to the system pages plus Droitong/HarmonyOS guidance (HarmonyOS 4.x launch management vs HarmonyOS 5+ automatic management and Droitong notification/lock/recents steps) and a test notification.
+  - Background survival on HarmonyOS through Droitong is not guaranteed: field logs show the container can still freeze the app while it is in the background. The standing notification is just a quiet “WebrPi 监控中” marker; no check-freshness text or refresh button is shown in the notification or settings.
 - Follows Android day/night mode for native chrome.
 - Sends off-origin HTTP/HTTPS links to the system browser after explicit confirmation; it does not open them inside the WebView.
-- Downloads attachments from the connected site inside the app: the shell fetches the file with the WebView's session cookie, shows progress in the download list and in a notification, and opens or shares the saved file. The toolbar's download button carries the state itself — a ring that fills while a file arrives, a tick when it is saved, a cross when it failed — so a finished download is visible without opening the list. Off-origin downloads keep the browser confirmation.
+- Downloads attachments from the connected site inside the app: the shell fetches the file with the WebView's session cookie, shows progress in the download list and in a notification, and opens or shares the saved file. The in-app download list shows up to three rows at a time and scrolls to the rest. The toolbar's download button carries the state itself — a ring that fills while a file arrives, a tick when it is saved, a cross when it failed — so a finished download is visible without opening the list. Off-origin downloads keep the browser confirmation.
 
 ## What it is not
 
@@ -35,7 +40,7 @@ It is a thin Kotlin `Activity` + system WebView client for a remote **rpi-web** 
 - Main-frame TLS errors fail closed.
 - Cleartext traffic is refused in `network_security_config.xml`.
 - No broad storage permission, third-party cookies, file URL access or public-storage writes. Downloads stay in app-private storage and reach other apps only through a non-exported content provider that grants read access per URI.
-- Site bookmarks are stored only in app-private `SharedPreferences`.
+- Site bookmarks and the session-watch baseline (session ids, status flags and timestamps only — no titles, messages or tokens) are stored only in app-private `SharedPreferences`, excluded from backup and device transfer.
 - The WebView has a single narrow, one-way bridge: the page may ask the shell to toggle full screen. No data flows into the page.
 - Every HTTPS node is verified against system and user-installed CAs; no certificate is bundled, no domain is pinned or restricted. Cleartext is refused.
 

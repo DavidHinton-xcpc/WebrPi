@@ -4,8 +4,9 @@ import android.view.View
 import android.widget.LinearLayout
 
 /**
- * Settings: the language, and the site list. Nothing else lives here, the
- * page has its own settings for everything about the work itself.
+ * Settings: the language, the site list, and a row into the background watch
+ * management sheet. The settings sheet stays short; the switches, status and
+ * diagnostics live on [BackgroundSheet].
  */
 class SettingsSheet(host: SheetHost, private val forms: SiteForms) : Sheet(host) {
     override fun build() {
@@ -29,6 +30,15 @@ class SettingsSheet(host: SheetHost, private val forms: SiteForms) : Sheet(host)
             Rows.option(context, t("site_manage"), leading = Style.icon(context, LineIcon.PENCIL, 16, Style.color(context, R.color.shell_muted))) {
                 host.closeSheets(onClosed = { ManageSitesSheet(host, forms).show() })
             },
+        ))
+        body.addView(Rows.caption(context, t("background")))
+        body.addView(group(
+            Rows.option(
+                context,
+                t("background_manage"),
+                t("background_manage_hint"),
+                leading = Style.icon(context, LineIcon.SETTINGS, 16, Style.color(context, R.color.shell_muted)),
+            ) { host.closeSheets(onClosed = { BackgroundSheet(host).show() }) },
         ))
     }
 

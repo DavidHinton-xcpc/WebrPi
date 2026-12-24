@@ -15,7 +15,15 @@ targetSdkVersion:'35'
 uses-permission: name='android.permission.INTERNET'
 uses-permission: name='android.permission.POST_NOTIFICATIONS'
 uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'
 uses-permission: name='android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING'
+uses-permission: name='android.permission.WAKE_LOCK'
+uses-permission: name='android.permission.ACCESS_WIFI_STATE'
+uses-permission: name='android.permission.CHANGE_WIFI_STATE'
+uses-permission: name='android.permission.RECEIVE_BOOT_COMPLETED'
+uses-permission: name='android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
 """
 SIGNATURE = f"Verifies\nSigner #1 certificate DN: CN=WebrPi Release\nSigner #1 certificate SHA-256 digest: {CERT}\n"
 
@@ -34,7 +42,7 @@ class PackageContract(unittest.TestCase):
         extra = BADGING.replace(
             "uses-permission: name='android.permission.INTERNET'\n",
             "uses-permission: name='android.permission.INTERNET'\n"
-            "uses-permission: name='android.permission.WAKE_LOCK'\n")
+            "uses-permission: name='android.permission.CAMERA'\n")
         with self.assertRaises(ValueError):
             apk.check_badging(extra, "release", "0.1.1", 2)
 
@@ -42,7 +50,7 @@ class PackageContract(unittest.TestCase):
         # The watcher would be started as a foreground service without the
         # permission to: the system would throw at runtime.
         missing = BADGING.replace(
-            "uses-permission: name='android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING'\n", "")
+            "uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'\n", "")
         with self.assertRaises(ValueError):
             apk.check_badging(missing, "release", "0.1.1", 2)
 

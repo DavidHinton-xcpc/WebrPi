@@ -316,4 +316,192 @@ class SettlementTrackerTest {
         assertTrue(SettlementTracker().update("{\"sessions\":[{\"sessionId\":\"a\",\"status\":\"ready\"},{\"sessionId\":").isEmpty())
         assertTrue(SettlementTracker().update("{\"sessions\":[{\"sessionId\":\"a\",\"status\":\"ready\"},42]}").isEmpty())
     }
+
+    // ---- Persisted snapshot: restarts, watchdogs and catch-up ---------------
+
+    @Test fun snapshotRestoresTheBaselineSoARunEndingAfterARestartIsReported() {
+        val before = SettlementTracker()
+        before.update(list(session("a", "running"), session("b", "ready", completed("old"), endedAt = 1_000)))
+        val snapshot = before.snapshot()
+
+        // A new tracker, as after the process was killed and restarted.
+        val after = SettlementTracker()
+        assertTrue(after.restore(snapshot))
+        // The first read after the restart is not a fresh baseline: the run
+        // that ended while the watcher was gone is reported.
+        val events = after.update(list(
+            session("a", "offline", completed("run-a", "done"), endedAt = 5_000),
+            session("b", "ready", completed("old"), endedAt = 1_000),
+        ))
+        assertEquals(1, events.size)
+        assertEquals("a", events.single().sessionId)
+        assertFalse(events.single().failed)
+    }
+
+    @Test fun snapshotDoesNotReplayAlreadyAnnouncedRuns() {
+        val tracker = SettlementTracker()
+        tracker.update(list(session("s", "running")))
+        assertEquals(1, tracker.update(list(session("s", "ready", completed("run-1"), endedAt = 2_000))).size)
+        val snapshot = tracker.snapshot()
+
+        val restored = SettlementTracker()
+        assertTrue(restored.restore(snapshot))
+        assertTrue(restored.update(list(session("s", "ready", completed("run-1"), endedAt = 2_000))).isEmpty())
+        // A new run in the same session still announces after the restore.
+        assertTrue(restored.update(list(session("s", "running"))).isEmpty())
+        assertEquals(1, restored.update(list(session("s", "ready", completed("run-2"), endedAt = 3_000))).size)
+    }
+
+    @Test fun waitingAnnouncementIsAlsoRememberedAcrossARestart() {
+        val tracker = SettlementTracker()
+        tracker.update(list(session("s", "running")))
+        assertEquals(1, tracker.update(list(session("s", "awaiting_input"))).size)
+        val restored = SettlementTracker()
+        assertTrue(restored.restore(tracker.snapshot()))
+        // Still waiting after the restart: not announced a second time.
+        assertTrue(restored.update(list(session("s", "awaiting_input"))).isEmpty())
+    }
+
+    @Test fun snapshotOfAnUnprimedTrackerStaysUnprimed() {
+        val restored = SettlementTracker()
+        assertTrue(restored.restore(SettlementTracker().snapshot()))
+        // Nothing was watched yet: the next read is still the baseline.
+        assertTrue(restored.update(list(session("s", "running"))).isEmpty())
+        assertEquals(1, restored.update(list(session("s", "ready", completed("r1")))).size)
+    }
+
+    @Test fun malformedSnapshotsAreRejectedWithoutChangingState() {
+        val tracker = SettlementTracker()
+        tracker.update(list(session("s", "running")))
+        for (bad in listOf("", "not json", "{}", "{\"primed\":true}", "{\"primed\":true,\"sessions\":{}}",
+            "{\"primed\":true,\"sessions\":[{}]}",
+            "{\"primed\":true,\"sessions\":[{\"id\":\"x\"}]}",
+            "{\"primed\":\"yes\",\"sessions\":[]}")) {
+            assertFalse(bad, tracker.restore(bad))
+        }
+        // The original state survived the rejected restores.
+        val events = tracker.update(list(session("s", "ready", completed("run-1"))))
+        assertEquals(1, events.size)
+    }
+
+    @Test fun snapshotRoundTripsSessionIdsWithAwkwardCharacters() {
+        // Escaped quotes and backslashes in the id, as a node could send them.
+        val rawJson = list("""{"sessionId":"id \"q\" \\ slash","status":"running"}""")
+        val tracker = SettlementTracker()
+        tracker.update(rawJson)
+        val restored = SettlementTracker()
+        assertTrue(restored.restore(tracker.snapshot()))
+        val ended = list("""{"sessionId":"id \"q\" \\ slash","status":"ready","lastTurnEndedAt":5}""")
+        assertEquals(1, restored.update(ended).size)
+    }
+
+
+    // ---- Runs that never appeared in an active state -------------------------
+
+    @Test fun aNewSessionThatAppearsAlreadySettledAfterTheBaselineIsReported() {
+        val tracker = SettlementTracker()
+        tracker.update(list(session("old", "ready", completed("run-old"), endedAt = 5_000)), now = 10_000)
+        // A brand-new session is created and finishes between two reads, so
+        // the watcher never once sees it `running`; its end time is after
+        // the baseline began.
+        val events = tracker.update(
+            list(
+                session("old", "ready", completed("run-old"), endedAt = 5_000),
+                session("short", "offline", completed("run-short", "quick"), endedAt = 12_000),
+            ),
+            now = 13_000,
+        )
+        assertEquals(1, events.size)
+        assertEquals("short", events.single().sessionId)
+        assertEquals("quick", events.single().finalText)
+        assertFalse(events.single().failed)
+        // Read again: the same new row is not replayed.
+        assertTrue(tracker.update(
+            list(
+                session("old", "ready", completed("run-old"), endedAt = 5_000),
+                session("short", "offline", completed("run-short", "quick"), endedAt = 12_000),
+            ),
+            now = 14_000,
+        ).isEmpty())
+    }
+
+    @Test fun aNewSessionThatEndedBeforeTheBaselineBeganIsNotReplayed() {
+        val tracker = SettlementTracker()
+        tracker.update(list(), now = 10_000)
+        // The node reports a settlement from well before the baseline began
+        // (an old session listed only now) — not one that ended while watching.
+        val before = 10_000 - 6 * 60_000L
+        assertTrue(tracker.update(
+            list(session("old", "ready", completed("run-old"), endedAt = before)),
+            now = 11_000,
+        ).isEmpty())
+    }
+
+    @Test fun aNewSessionIsReportedWithinClockSkewGrace() {
+        val tracker = SettlementTracker()
+        tracker.update(list(), now = 10_000)
+        // A node clock a few minutes behind the phone must not hide a run.
+        val events = tracker.update(
+            list(session("short", "ready", completed("r"), endedAt = 9_000 - 4 * 60_000)),
+            now = 12_000,
+        )
+        assertEquals(1, events.size)
+        assertEquals("short", events.single().sessionId)
+    }
+
+    @Test fun aNewSessionAlreadyWaitingAfterTheBaselineIsReportedAsWaiting() {
+        val tracker = SettlementTracker()
+        tracker.update(list(), now = 10_000)
+        val events = tracker.update(list(session("q", "awaiting_input")), now = 12_000)
+        assertEquals(1, events.size)
+        assertTrue(events.single().awaitingInput)
+        assertTrue(tracker.update(list(session("q", "awaiting_input")), now = 13_000).isEmpty())
+    }
+
+    @Test fun aNewSessionThatAppearsAsRunningStaysQuietUntilItEnds() {
+        val tracker = SettlementTracker()
+        tracker.update(list(), now = 10_000)
+        assertTrue(tracker.update(list(session("new", "running")), now = 11_000).isEmpty())
+        val events = tracker.update(list(session("new", "ready", completed("r", "done"), endedAt = 12_000)), now = 12_500)
+        assertEquals(1, events.size)
+        assertFalse(events.single().awaitingInput)
+    }
+
+    @Test fun snapshotRestoresPrimedTimeForNewSessions() {
+        val before = SettlementTracker()
+        before.update(list(), now = 10_000)
+        val restored = SettlementTracker()
+        assertTrue(restored.restore(before.snapshot()))
+        // A session that ended while the watcher was gone appears after the
+        // restore and is reported even though it was never seen before.
+        val events = restored.update(
+            list(session("short", "offline", completed("r", "done"), endedAt = 15_000)),
+            now = 20_000,
+        )
+        assertEquals(1, events.size)
+        assertEquals("short", events.single().sessionId)
+    }
+
+    @Test fun anOldSnapshotWithoutPrimedTimeStillReportsNewSessionsAfterRestore() {
+        val old = "{\"primed\":true,\"sessions\":[{\"id\":\"a\",\"active\":true,\"awaiting\":false," +
+            "\"endedAt\":null,\"waiting\":false,\"ended\":false}]}"
+        val tracker = SettlementTracker()
+        assertTrue(tracker.restore(old))
+        // The first read after restoring an old snapshot adopts now=50_000,
+        // still reports the tracked run ending, and does not replay an old
+        // settlement that ended before that.
+        val events = tracker.update(
+            list(
+                session("a", "offline", completed("ra", "done"), endedAt = 20_000),
+                session("old", "ready", completed("old"), endedAt = 50_000 - 6 * 60_000L),
+            ),
+            now = 50_000,
+        )
+        assertEquals(listOf("a"), events.map { it.sessionId })
+        assertEquals(1, tracker.update(
+            list(session("fresh", "ready", completed("rf"), endedAt = 60_000)),
+            now = 61_000,
+        ).size)
+    }
+
 }

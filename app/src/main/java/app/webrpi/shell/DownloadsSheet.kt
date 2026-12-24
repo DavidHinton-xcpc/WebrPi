@@ -4,24 +4,33 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.ScrollView
 
 /**
  * The in-app download list: every attachment the shell fetched, newest
  * first, with progress for the active ones and open/share/retry/remove for
  * the settled ones.
  *
- * The list is rebuilt whenever a download changes, so progress moves without
- * the sheet being reopened. The activity stays the one that opens files and
- * shares them: the sheet only reports what the user tapped.
+ * At most three rows are shown at once; additional rows are reached by
+ * scrolling the list. The list keeps its scroll position when a download
+ * changes, so progress moves without the sheet being reopened. The activity
+ * stays the one that opens files and shares them: the sheet only reports
+ * what the user tapped.
  */
 class DownloadsSheet(host: SheetHost, private val actions: DownloadsActions) : Sheet(host) {
+    companion object {
+        private const val VISIBLE_ROWS = 3
+    }
+
     private var unsubscribe: (() -> Unit)? = null
+    private var scroller: ScrollView? = null
     private val downloads get() = Downloads.of(context)
 
     override fun build() {
         val entries = downloads.list()
         body.addView(Rows.heading(context, t("downloads")))
         if (entries.isEmpty()) {
+            scroller = null
             body.addView(Style.text(context, t("downloads_empty"), 12.5f, Style.color(context, R.color.shell_muted)).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     setMargins(0, Style.dp(context, 2), 0, Style.dp(context, 8))
@@ -37,7 +46,17 @@ class DownloadsSheet(host: SheetHost, private val actions: DownloadsActions) : S
             list.addView(row(entry))
             if (index < entries.lastIndex) list.addView(divider())
         }
-        body.addView(list)
+        val maxHeight = Style.dp(context, 48) * VISIBLE_ROWS +
+            Style.dp(context, 10) * (VISIBLE_ROWS - 1) +
+            Style.dp(context, 6) +
+            Style.dp(context, 1) * (VISIBLE_ROWS - 1)
+        val scroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = entries.size > VISIBLE_ROWS
+            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+            addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        scroller = scroll
+        body.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxHeight))
     }
 
     private fun row(entry: DownloadEntry): View {
@@ -138,8 +157,10 @@ class DownloadsSheet(host: SheetHost, private val actions: DownloadsActions) : S
     /** Rebuilds the body in place while the sheet is on screen. */
     private fun rebuild() {
         if (!isAttached()) return
+        val scrollY = scroller?.scrollY ?: 0
         body.removeAllViews()
         build()
+        scroller?.post { scroller?.scrollTo(0, scrollY) }
     }
 }
 

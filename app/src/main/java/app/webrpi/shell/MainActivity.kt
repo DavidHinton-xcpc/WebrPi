@@ -1113,6 +1113,16 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         web?.onResume()
         refreshStatus()
         requestNotificationPermission()
+        // Returning to the app is the moment the phone most likely lets a
+        // background app run again. Ask the watch to read now and refresh the
+        // standing notification; if the service is gone, do the one read here
+        // so runs that settled while the system held the app back are caught up.
+        origin?.let { target ->
+            if (!SessionWatchService.poke()) {
+                Thread({ SessionNotifier.checkOnce(applicationContext, target) }, "rpi-session-resume-check")
+                    .apply { isDaemon = true }.start()
+            }
+        }
     }
 
     override fun onStart() {
@@ -1161,7 +1171,18 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
      */
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT < 33) return
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            // The session watch posts its standing notification from a
+            // foreground service; the permission can arrive after the watch
+            // was started. Re-assert the foreground notification so the
+            // service is not left with a suppressed/channel-less notice.
+            origin?.let { origin ->
+                if (!SessionWatchService.poke()) {
+                    SessionWatch.start(this, origin)
+                }
+            }
+            return
+        }
         if (!preferences.getBoolean(NOTIFICATION_ASKED, false)) {
             Toast.makeText(this, R.string.session_notification_permission, Toast.LENGTH_LONG).show()
             preferences.edit().putBoolean(NOTIFICATION_ASKED, true).apply()
