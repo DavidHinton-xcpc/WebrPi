@@ -17,7 +17,7 @@ def main():
     args = parser.parse_args()
     if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise SystemExit("Signed Android builds must be dispatched from main")
-    if args.tag and not re.fullmatch(r"webrpi-v\d+\.\d+\.\d+", args.tag):
+    if args.tag and not re.fullmatch(r"webrpi-v\d+\.\d+\.\d+(?:-preview)?", args.tag):
         raise SystemExit("Invalid WebrPi release tag")
     git("fetch", "--no-tags", "origin", "main:refs/remotes/origin/main")
     if args.tag:
@@ -32,7 +32,7 @@ def main():
     if args.tag:
         properties = git("show", f"{commit}:version.properties")
         match = re.search(r"^versionName=(\d+\.\d+\.\d+)$", properties, re.M)
-        if not match or args.tag != f"webrpi-v{match[1]}":
+        if not match or args.tag != f"webrpi-v{match[1]}" + ("-preview" if "-preview" in args.tag else ""):
             raise SystemExit("Tag does not match version.properties")
     if git("status", "--porcelain"):
         raise SystemExit("Source selection requires a clean checkout")
