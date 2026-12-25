@@ -20,6 +20,8 @@ APPLICATION_ID = "app.webrpi.shell"
 # else in the built APK is a change nobody asked for.
 # INTERNET: the WebView and the session watcher.
 # RECORD_AUDIO: WebView voice dictation on a trusted page (runtime prompt).
+# MODIFY_AUDIO_SETTINGS: WebView/WebRTC audio mode and routing for getUserMedia
+# (install-time normal permission; missing it causes NotReadableError).
 # POST_NOTIFICATIONS: reporting finished and interrupted sessions in the
 # notification shade.
 # FOREGROUND_SERVICE plus the SPECIAL_USE, CONNECTED_DEVICE, MEDIA_PLAYBACK
@@ -39,6 +41,7 @@ APPLICATION_ID = "app.webrpi.shell"
 PERMISSIONS = [
     "android.permission.INTERNET",
     "android.permission.RECORD_AUDIO",
+    "android.permission.MODIFY_AUDIO_SETTINGS",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",

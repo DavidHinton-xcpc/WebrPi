@@ -4,6 +4,11 @@
     <!-- WebView voice dictation (rpi-voice-input). Requested at runtime only
          when a trusted page asks for microphone access. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- WebView/WebRTC switches audio mode and communication routing during
+         getUserMedia when audio effects are enabled. Normal (install-time)
+         permission; without it Chromium fails with NotReadableError:
+         Could not start audio source even though RECORD_AUDIO is granted. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Session settlement alerts in the notification shade. POST_NOTIFICATIONS
          is a runtime permission on Android 13+ and granted at install before
          that. -->
