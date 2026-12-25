@@ -246,13 +246,16 @@ class SessionWatchService : Service() {
         val language = ShellLanguage.current
         // A standing "WebrPi watching" notification, nothing about checks or
         // refreshes: the only alert that matters is the one posted when a
-        // session finishes, stops, or waits for the user.
+        // session finishes, stops, or waits for the user. Every lane has its
+        // own explicit app group, so the system cannot bundle this notice with
+        // a temporary alert, and Clear all leaves it in the shade (inLane sets
+        // setOngoing(true) for the WATCH lane).
         val builder = Notification.Builder(this, ONGOING_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_session_notification)
             .setContentTitle(Strings[language, "watch_ongoing"])
             .setContentIntent(open)
-            .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .inLane(NotificationLane.WATCH)
             .setCategory(Notification.CATEGORY_SERVICE)
         // Ask the system to show the notification at once rather than holding
         // it back for the usual ten seconds (API 31+).

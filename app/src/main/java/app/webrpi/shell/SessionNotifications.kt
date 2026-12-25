@@ -85,6 +85,9 @@ class SessionNotifications(context: Context) {
             .setStyle(Notification.BigTextStyle().bigText(listOf(detail, body).filter { it.isNotBlank() }.joinToString("\n")))
             .setContentIntent(open)
             .setAutoCancel(true)
+            // Explicit group key: stays out of the system's auto bundle with
+            // the standing watch notice, so Clear all removes it normally.
+            .inLane(NotificationLane.SESSION_RESULTS)
             // No setOnlyAlertOnce: the same session can finish again later
             // while its previous notification is still in the shade, and a
             // silent update would look like the app did nothing.
@@ -116,6 +119,7 @@ class SessionNotifications(context: Context) {
             .setContentText(context.getString(R.string.session_test_text))
             .setContentIntent(open)
             .setAutoCancel(true)
+            .inLane(NotificationLane.SESSION_RESULTS)
             .setCategory(Notification.CATEGORY_MESSAGE)
         manager.notify(TEST_NOTIFICATION_ID, builder.build())
         Log.i(TAG, "test notification posted")

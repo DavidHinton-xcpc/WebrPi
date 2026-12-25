@@ -51,6 +51,9 @@ class DownloadNotifications(context: Context) {
             .setContentIntent(openDownloads())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            // Downloads are their own lane: never bundled with the watch notice
+            // or with session results, and Clear all can remove settled ones.
+            .inLane(NotificationLane.DOWNLOADS)
             .setCategory(Notification.CATEGORY_PROGRESS)
         if (entry.totalBytes > 0) {
             builder.setProgress(100, ((entry.bytes * 100) / entry.totalBytes).toInt().coerceIn(0, 100), false)
@@ -77,6 +80,7 @@ class DownloadNotifications(context: Context) {
             .setContentIntent(openDownloads())
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
+            .inLane(NotificationLane.DOWNLOADS)
             .setCategory(Notification.CATEGORY_STATUS)
         downloadsOf(entry)?.let { uri ->
             builder.addAction(openAction(entry, uri))
@@ -98,6 +102,7 @@ class DownloadNotifications(context: Context) {
             .setContentIntent(openDownloads())
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
+            .inLane(NotificationLane.DOWNLOADS)
             .setCategory(Notification.CATEGORY_ERROR)
         manager.notify(entry.id.hashCode(), builder.build())
     }
