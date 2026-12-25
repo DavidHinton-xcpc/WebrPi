@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- WebView voice dictation (rpi-voice-input). Requested at runtime only
+         when a trusted page asks for microphone access. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Session settlement alerts in the notification shade. POST_NOTIFICATIONS
          is a runtime permission on Android 13+ and granted at install before
          that. -->

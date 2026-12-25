@@ -292,6 +292,11 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var chooserLaunched = false
     private val popups = mutableSetOf<WebView>()
+    private var pendingAudioPermission: PendingAudioPermission? = null
+    private class PendingAudioPermission(
+        val request: PermissionRequest,
+        val expectedUrl: String?,
+    )
     private val preferences by lazy { getSharedPreferences(SiteStore.PREFERENCES, MODE_PRIVATE) }
     private var backCallback: OnBackInvokedCallback? = null
     private val dialogs = mutableSetOf<Dialog>()
@@ -421,6 +426,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(saved: Bundle? = null) {
         cancelFileCallback()
+        cancelPendingAudioPermission()
         clearPopups()
         applyImmersiveMode(false)
         web?.let { old ->
@@ -571,10 +577,39 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
             progress.visibility = if (value < 100 && errorPanel.visibility != View.VISIBLE) View.VISIBLE else View.INVISIBLE
         }
 
-        override fun onPermissionRequest(request: PermissionRequest) { request.deny() }
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val originUri = request.origin?.toString()
+            val decision = MicrophonePermission.evaluate(
+                trustedSite = site,
+                pageUrl = web?.url,
+                requestOrigin = originUri,
+                resources = request.resources?.toList() ?: emptyList(),
+                hasRuntimeAudioPermission = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+            )
+            when (decision) {
+                MicrophonePermission.Action.DENY -> request.deny()
+                MicrophonePermission.Action.GRANT_AUDIO -> request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                MicrophonePermission.Action.REQUEST_RUNTIME_PERMISSION -> {
+                    cancelPendingAudioPermission()
+                    pendingAudioPermission = PendingAudioPermission(request, web?.url)
+                    Toast.makeText(this@MainActivity, t("mic_permission_explain"), Toast.LENGTH_SHORT).show()
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_REQUEST)
+                }
+            }
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+            if (pendingAudioPermission?.request === request) {
+                pendingAudioPermission?.request?.deny()
+                pendingAudioPermission = null
+            }
+        }
 
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-            if (view !== web || !isUserGesture) return false
+            if (view !== web || !isUserGesture) {
+                // Only the attached main WebView on a trusted origin may use the mic.
+                return false
+            }
             // A hit-test URL is not necessarily window.open's destination.
             // This unattached, network-blocked view captures the actual URL;
             // it never executes page script or becomes an authenticated window.
@@ -615,6 +650,9 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
                     if (request.isForMainFrame) runOnUiThread { destination(request.url.toString()) }
                     return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
                 }
+            }
+            popup.webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) { request.deny() }
             }
             val transport = resultMsg.obj as? WebView.WebViewTransport ?: run {
                 popups.remove(popup); popup.destroy(); return false
@@ -674,6 +712,37 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     }
 
     private fun cancelFileCallback() { fileCallback?.onReceiveValue(null); fileCallback = null }
+
+    private fun cancelPendingAudioPermission() {
+        val pending = pendingAudioPermission
+        pendingAudioPermission = null
+        if (pending != null) {
+            try { pending.request.deny() } catch (_: Exception) { }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != AUDIO_REQUEST) return
+        val pending = pendingAudioPermission
+        pendingAudioPermission = null
+        if (pending == null) return
+        val granted = grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+        val stillTrusted = web?.url == pending.expectedUrl &&
+            MicrophonePermission.evaluate(
+                trustedSite = site,
+                pageUrl = web?.url,
+                requestOrigin = pending.request.origin?.toString(),
+                resources = listOf(MicrophonePermission.RESOURCE_AUDIO_CAPTURE),
+                hasRuntimeAudioPermission = true,
+            ) == MicrophonePermission.Action.GRANT_AUDIO
+        if (granted && stillTrusted) {
+            pending.request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+        } else {
+            pending.request.deny()
+            if (!granted) Toast.makeText(this, t("mic_permission_denied"), Toast.LENGTH_LONG).show()
+        }
+    }
 
     private fun applyImmersiveMode(enabled: Boolean) {
         if (immersiveMode == enabled) return
@@ -1081,6 +1150,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     }
 
     private fun navigateBack() {
+        cancelPendingAudioPermission()
         if (errorPanel.visibility == View.VISIBLE) errorPanel.visibility = View.GONE
         // No site yet: the empty state is the whole app, so back leaves it.
         if (origin == null) { finish(); return }
@@ -1209,6 +1279,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         downloadsUnsubscribe?.invoke()
         downloadsUnsubscribe = null
         cancelFileCallback()
+        cancelPendingAudioPermission()
         clearPopups()
         web?.let { content.removeView(it); it.stopLoading(); it.webChromeClient = null; it.destroy() }
         web = null
@@ -1224,6 +1295,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         /** Two sign-in attempts may not crowd each other (seconds). */
         private const val SIGN_IN_COOLDOWN_MS = 5_000L
         private const val NOTIFICATION_REQUEST = 702
+        private const val AUDIO_REQUEST = 703
         private const val NOTIFICATION_ASKED = "notification_asked"
         private const val NOTIFICATION_REMINDER = "notification_reminder"
         /** Set on the launch intent to open a specific session. */
