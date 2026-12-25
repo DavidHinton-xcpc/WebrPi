@@ -19,6 +19,7 @@ APPLICATION_ID = "app.webrpi.shell"
 # order the manifest declares them, which is the order aapt prints. Anything
 # else in the built APK is a change nobody asked for.
 # INTERNET: the WebView and the session watcher.
+# RECORD_AUDIO: WebView voice dictation on a trusted page (runtime prompt).
 # POST_NOTIFICATIONS: reporting finished and interrupted sessions in the
 # notification shade.
 # FOREGROUND_SERVICE plus the SPECIAL_USE, CONNECTED_DEVICE, MEDIA_PLAYBACK
@@ -37,6 +38,7 @@ APPLICATION_ID = "app.webrpi.shell"
 # battery-optimization exemption through the system dialog.
 PERMISSIONS = [
     "android.permission.INTERNET",
+    "android.permission.RECORD_AUDIO",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",

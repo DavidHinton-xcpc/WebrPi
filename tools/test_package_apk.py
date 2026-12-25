@@ -13,6 +13,7 @@ BADGING = """package: name='app.webrpi.shell' versionCode='2' versionName='0.1.1
 sdkVersion:'26'
 targetSdkVersion:'35'
 uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.RECORD_AUDIO'
 uses-permission: name='android.permission.POST_NOTIFICATIONS'
 uses-permission: name='android.permission.FOREGROUND_SERVICE'
 uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
@@ -46,6 +47,17 @@ class PackageContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             apk.check_badging(extra, "release", "0.1.1", 2)
 
+    def test_rejects_missing_or_reordered_microphone_permission(self):
+        for text in (
+            BADGING.replace("uses-permission: name='android.permission.RECORD_AUDIO'\n", ""),
+            BADGING.replace("uses-permission: name='android.permission.RECORD_AUDIO'", "uses-permission-sdk-29: name='android.permission.RECORD_AUDIO'"),
+            BADGING.replace("uses-permission: name='android.permission.RECORD_AUDIO'\n", "")
+              .replace("uses-permission: name='android.permission.POST_NOTIFICATIONS'\n",
+                       "uses-permission: name='android.permission.POST_NOTIFICATIONS'\nuses-permission: name='android.permission.RECORD_AUDIO'\n"),
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                apk.check_badging(text, "release", "0.1.1", 2)
+
     def test_rejects_a_missing_foreground_service_permission(self):
         # The watcher would be started as a foreground service without the
         # permission to: the system would throw at runtime.
@@ -70,8 +82,8 @@ class PackageContract(unittest.TestCase):
                                      "uses-permission-sdk-33: name='android.permission.POST_NOTIFICATIONS'"),
                      # Order is fixed so the report lists them predictably.
                      BADGING.replace("uses-permission: name='android.permission.INTERNET'\n"
-                                     "uses-permission: name='android.permission.POST_NOTIFICATIONS'\n",
-                                     "uses-permission: name='android.permission.POST_NOTIFICATIONS'\n"
+                                     "uses-permission: name='android.permission.RECORD_AUDIO'\n",
+                                     "uses-permission: name='android.permission.RECORD_AUDIO'\n"
                                      "uses-permission: name='android.permission.INTERNET'\n")]:
             with self.subTest(text=text), self.assertRaises(ValueError):
                 apk.check_badging(text, "release", "0.1.1", 2)

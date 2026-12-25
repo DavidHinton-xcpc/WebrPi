@@ -33,6 +33,8 @@ class StringsTest {
                 assertEquals("$language/$key", 0, Regex("%[sd]").findAll(Strings[language, key]).count())
             }
             assertEquals(0, Regex("%[sd]").findAll(Strings[language, "background_test_sent"]).count())
+            assertEquals(0, Regex("%[sd]").findAll(Strings[language, "mic_permission_explain"]).count())
+            assertEquals(0, Regex("%[sd]").findAll(Strings[language, "mic_permission_denied"]).count())
         }
     }
 
