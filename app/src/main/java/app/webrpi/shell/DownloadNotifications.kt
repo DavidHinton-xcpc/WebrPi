@@ -83,7 +83,7 @@ class DownloadNotifications(context: Context) {
             .inLane(NotificationLane.DOWNLOADS)
             .setCategory(Notification.CATEGORY_STATUS)
         downloadsOf(entry)?.let { uri ->
-            builder.addAction(openAction(entry, uri))
+            builder.addAction(openAction(entry))
             builder.addAction(shareAction(entry, uri))
         }
         manager.notify(entry.id.hashCode(), builder.build())
@@ -115,11 +115,15 @@ class DownloadNotifications(context: Context) {
     private fun downloadsOf(entry: DownloadEntry): Uri? =
         Downloads.of(context).fileFor(entry.id)?.let { Downloads.of(context).uriFor(entry.id) }
 
-    private fun openAction(entry: DownloadEntry, uri: Uri): Notification.Action {
-        val mime = Downloads.of(context).mimeType(entry.id)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mime)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    /**
+     * "Open" brings the app back with the picker for this download, not the
+     * system chooser: the chooser's list is wrong for most file types (see
+     * [OpenWith]), and the shell cannot add its file-manager row to it.
+     */
+    private fun openAction(entry: DownloadEntry): Notification.Action {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(MainActivity.EXTRA_OPEN_DOWNLOAD, entry.id)
         }
         val pending = PendingIntent.getActivity(
             context,
