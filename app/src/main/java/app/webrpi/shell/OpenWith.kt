@@ -7,6 +7,7 @@ import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import java.io.File
 import java.io.IOException
@@ -29,17 +30,41 @@ import java.io.OutputStream
  * the file itself in a place every file manager can reach.
  */
 object OpenWith {
-    /** File managers by package, most specific first. All are launched by their launcher intent. */
-    private val FILE_MANAGERS = listOf(
-        "com.huawei.hidisk",            // Huawei / HarmonyOS 4.x 文件管理
-        "com.hihonor.filemanager",      // Honor 文件管理
-        "com.mi.android.globalFileexpl",// Xiaomi 文件管理
-        "com.coloros.filemanager",      // OPPO 文件管理
-        "com.vivo.filemanager",         // vivo 文件管理
-        "com.sec.android.app.myfiles",  // Samsung My Files
-        "com.google.android.apps.nbu.files", // Google Files by Google
-        "com.android.documentsui",      // AOSP Files
-    )
+    /**
+     * The intents that open "the file manager" on whatever this device is.
+     *
+     * Discovered by intent, never by package name: on Android 11+ an app
+     * cannot see a package it has not declared under `<queries>`, and the
+     * manifest deliberately carries no `<queries>` block (some vendor
+     * installers refuse to parse it). Intent queries with a MIME type or a
+     * well-known category still see every matching app.
+     */
+    @Suppress("QueryPermissionsNeeded") // deliberate: see the class comment
+    private fun fileManagerIntents(context: Context): List<Intent> {
+        val pm = context.packageManager
+        val found = ArrayList<Intent>()
+        // API 29+: the platform's own "files" category; every file manager
+        // that wants to be the system one registers it. Spelled out rather
+        // than read from Intent.CATEGORY_APP_FILES, which is a constant the
+        // API 26 build would inline fine but lint flags; on a device that
+        // predates the category the query simply matches nothing.
+        val filesCategory = Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.APP_FILES")
+        for (info in pm.queryIntentActivities(filesCategory, PackageManager.MATCH_DEFAULT_ONLY)) {
+            found += Intent(filesCategory).setClassName(info.activityInfo.packageName, info.activityInfo.name)
+        }
+        // The AOSP DocumentsUI root (the "Files" app on Pixel and most
+        // vendor images), opened at the Downloads root.
+        val documents = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(
+                Uri.parse("content://com.android.externalstorage.documents/root/primary"),
+                DocumentsContract.Root.MIME_TYPE_ITEM,
+            )
+        }
+        for (info in pm.queryIntentActivities(documents, PackageManager.MATCH_DEFAULT_ONLY)) {
+            found += Intent(documents).setClassName(info.activityInfo.packageName, info.activityInfo.name)
+        }
+        return found.distinctBy { it.component }
+    }
 
     /** One thing the picker can do with the file. */
     sealed interface Target {
@@ -72,27 +97,13 @@ object OpenWith {
      * system resolver runs: `MATCH_DEFAULT_ONLY` so disabled and
      * non-exported handlers stay out, which is what the chooser would show.
      */
+    @Suppress("QueryPermissionsNeeded") // deliberate: see the class comment
     fun apps(context: Context, uri: Uri, mime: String): List<ResolveInfo> {
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         return context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-    }
-
-    /**
-     * The file manager to open, as a launchable intent, or null when the
-     * device has none the shell knows. [exclude] drops the system picker
-     * when it is the only thing installed, since a bare DocumentsUI on a
-     * vendor image is worse than nothing.
-     */
-    fun fileManagerIntent(context: Context): Intent? {
-        val pm = context.packageManager
-        for (package_ in FILE_MANAGERS) {
-            val intent = pm.getLaunchIntentForPackage(package_) ?: continue
-            if (intent.resolveActivity(pm) != null) return intent
-        }
-        return null
     }
 
     /**
@@ -145,25 +156,30 @@ object OpenWith {
     }
 
     /**
-     * The intent that shows the exported copy in the file manager. Vendor
-     * managers take a plain view of the exported file (they register for
-     * their own content and for any type on external storage URIs); when that
-     * fails the launcher intent opens the manager at its root, which is still
-     * "in the file manager" for the user.
+     * The intents to try, in order, to show [exported] in a file manager:
+     * every manager that can view this very file, then every manager that
+     * only opens at its root. Only apps discovered as file managers are
+     * tried — the mail clients and text viewers that also match the MIME
+     * type belong to the app rows, not here. The caller tries each until
+     * one starts.
      */
+    @Suppress("QueryPermissionsNeeded") // deliberate: see the class comment
     fun showInFileManager(context: Context, exported: Uri, mime: String): List<Intent> {
-        val pm = context.packageManager
-        val candidates = ArrayList<Intent>(2)
         val view = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(exported, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        for (package_ in FILE_MANAGERS) {
-            if (pm.getLaunchIntentForPackage(package_) == null) continue
-            val specific = Intent(view).setPackage(package_)
-            if (specific.resolveActivity(pm) != null) candidates += specific
+        val managers = fileManagerIntents(context)
+        val candidates = ArrayList<Intent>()
+        for (manager in managers) {
+            val component = manager.component ?: continue
+            // No resolveActivity() here: it answers null for a package the
+            // app cannot see, which is exactly the case on Android 11+.
+            // The component came from a query the system did answer, so it
+            // is launched as-is and startActivity() reports the failures.
+            candidates += Intent(view).setClassName(component.packageName, component.className)
         }
-        fileManagerIntent(context)?.let { candidates += it }
-        return candidates
+        candidates += managers
+        return candidates.distinctBy { it.component }
     }
 }

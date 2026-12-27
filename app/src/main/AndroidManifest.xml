@@ -44,24 +44,6 @@
     <!-- Lets the settings sheet ask the system to exempt the app from battery
          optimization; the system shows its own confirmation dialog. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- Android 11+ package visibility: the download "open with" picker asks
-         which file managers are installed and which apps can view a download's
-         type. Without these declarations both queries silently return nothing. -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="content" />
-            <data android:scheme="file" />
-        </intent>
-        <package android:name="com.huawei.hidisk" />
-        <package android:name="com.hihonor.filemanager" />
-        <package android:name="com.mi.android.globalFileexpl" />
-        <package android:name="com.coloros.filemanager" />
-        <package android:name="com.vivo.filemanager" />
-        <package android:name="com.sec.android.app.myfiles" />
-        <package android:name="com.google.android.apps.nbu.files" />
-        <package android:name="com.android.documentsui" />
-    </queries>
     <!-- The watchdog alarm is allowed to fire in Doze; no exact-alarm access
          is requested. -->
     <application
