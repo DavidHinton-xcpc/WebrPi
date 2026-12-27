@@ -26,9 +26,13 @@ class SessionNotifications(context: Context) {
     /** Creates the channel. Idempotent, and required before the first post. */
     fun ensureChannel() {
         val manager = manager ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(CHANNEL_ID, context.getString(R.string.session_channel_name), IMPORTANCE)
         channel.description = context.getString(R.string.session_channel_description)
+        // Called on every start, not only when the channel is missing: an
+        // earlier build created this channel at IMPORTANCE_HIGH (heads-up).
+        // The app may lower an unlocked channel's importance, so an update
+        // moves existing installs to the ordinary alert tier; a user who
+        // changed the importance themselves keeps their choice.
         manager.createNotificationChannel(channel)
     }
 
@@ -84,18 +88,16 @@ class SessionNotifications(context: Context) {
             .setContentText(detail)
             .setStyle(Notification.BigTextStyle().bigText(listOf(detail, body).filter { it.isNotBlank() }.joinToString("\n")))
             .setContentIntent(open)
-            .setAutoCancel(true)
             // Explicit group key: stays out of the system's auto bundle with
-            // the standing watch notice, so Clear all removes it normally.
+            // the standing watch notice. An ordinary event notice: tap or
+            // "Clear all" clears it, and the timeout removes it if the user
+            // does not.
             .inLane(NotificationLane.SESSION_RESULTS)
+            .asEventNotice(NotificationLane.SESSION_RESULTS)
             // No setOnlyAlertOnce: the same session can finish again later
             // while its previous notification is still in the shade, and a
             // silent update would look like the app did nothing.
             .setCategory(Notification.CATEGORY_MESSAGE)
-            // No timeout: a settled run stays until the user taps or swipes it,
-            // matching a messaging app. A timeout silently removed the alert
-            // before the user looked at the phone, which is indistinguishable
-            // from the watcher never firing.
         manager.notify(settlement.sessionId.hashCode(), builder.build())
         Log.i(TAG, "notified session ${settlement.sessionId.take(8)} outcome=${settlement.outcome} waiting=${settlement.awaitingInput}")
     }
@@ -118,8 +120,8 @@ class SessionNotifications(context: Context) {
             .setContentTitle(context.getString(R.string.session_test_title))
             .setContentText(context.getString(R.string.session_test_text))
             .setContentIntent(open)
-            .setAutoCancel(true)
             .inLane(NotificationLane.SESSION_RESULTS)
+            .asEventNotice(NotificationLane.SESSION_RESULTS)
             .setCategory(Notification.CATEGORY_MESSAGE)
         manager.notify(TEST_NOTIFICATION_ID, builder.build())
         Log.i(TAG, "test notification posted")
@@ -134,8 +136,11 @@ class SessionNotifications(context: Context) {
         private const val TAG = "SessionNotify"
         private const val TEST_NOTIFICATION_ID = 0x7e57
         const val CHANNEL_ID = "session_events"
-        // Messages: shows a heads-up banner, has sound, and can be silenced
-        // by the user with Do Not Disturb, like an SMS.
-        private const val IMPORTANCE = NotificationManager.IMPORTANCE_HIGH
+        // Ordinary alert tier: makes a sound and lists in the shade and on
+        // the lock screen, but never shows a heads-up banner. An event is
+        // therefore below the standing watch notice instead of interrupting
+        // on top of it; heads-up is the top tier and is reserved for the
+        // status notice's own foreground-service placement.
+        private const val IMPORTANCE = NotificationManager.IMPORTANCE_DEFAULT
     }
 }

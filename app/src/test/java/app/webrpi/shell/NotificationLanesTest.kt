@@ -24,6 +24,13 @@ class NotificationLanesTest {
         }
     }
 
+    @Test fun `event lanes are timed notices while the watch lane stands`() {
+        assertEquals(0L, NotificationLane.WATCH.eventTimeoutMs)
+        for (lane in NotificationLane.entries - NotificationLane.WATCH) {
+            assertTrue("$lane event notices must expire", lane.eventTimeoutMs > 0L)
+        }
+    }
+
     @Test fun `lanes never share a group key`() {
         val keys = NotificationLane.entries.map { it.groupKey }
         assertEquals(keys.size, keys.toSet().size)
