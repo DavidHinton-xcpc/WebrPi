@@ -49,6 +49,8 @@ class DownloadNotifications(context: Context) {
             .setContentTitle(entry.name)
             .setContentText(context.getString(R.string.download_running))
             .setContentIntent(openDownloads())
+            // Active progress is a live state, not a settled event: it is
+            // ongoing until the download finishes, fails, or is cancelled.
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             // Downloads are their own lane: never bundled with the watch notice
@@ -78,9 +80,12 @@ class DownloadNotifications(context: Context) {
             .setContentTitle(entry.name)
             .setContentText(context.getString(R.string.download_done, formatDownloadSize(entry.bytes)))
             .setContentIntent(openDownloads())
-            .setAutoCancel(true)
             .setOnlyAlertOnce(true)
+            // A settled download is an ordinary event notice: tapping it or
+            // "Clear all" clears it, and its timeout removes it if the user
+            // does not. It is not ongoing.
             .inLane(NotificationLane.DOWNLOADS)
+            .asEventNotice(NotificationLane.DOWNLOADS)
             .setCategory(Notification.CATEGORY_STATUS)
         downloadsOf(entry)?.let { uri ->
             builder.addAction(openAction(entry))
@@ -100,9 +105,9 @@ class DownloadNotifications(context: Context) {
             .setContentTitle(entry.name)
             .setContentText(context.getString(R.string.download_failed_text, errorText(entry.error)))
             .setContentIntent(openDownloads())
-            .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .inLane(NotificationLane.DOWNLOADS)
+            .asEventNotice(NotificationLane.DOWNLOADS)
             .setCategory(Notification.CATEGORY_ERROR)
         manager.notify(entry.id.hashCode(), builder.build())
     }

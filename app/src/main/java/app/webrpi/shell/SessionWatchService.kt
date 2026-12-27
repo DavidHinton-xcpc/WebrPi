@@ -249,13 +249,17 @@ class SessionWatchService : Service() {
         // session finishes, stops, or waits for the user. Every lane has its
         // own explicit app group, so the system cannot bundle this notice with
         // a temporary alert, and Clear all leaves it in the shade (inLane sets
-        // setOngoing(true) for the WATCH lane).
+        // setOngoing(true) for the WATCH lane). Colorizing the foreground
+        // notice puts it in SystemUI's own ongoing section (Android 12+),
+        // above the ordinary and silent event notices, while its LOW channel
+        // keeps it quiet.
         val builder = Notification.Builder(this, ONGOING_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_session_notification)
             .setContentTitle(Strings[language, "watch_ongoing"])
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .inLane(NotificationLane.WATCH)
+            .setColorized(true)
             .setCategory(Notification.CATEGORY_SERVICE)
         // Ask the system to show the notification at once rather than holding
         // it back for the usual ten seconds (API 31+).
