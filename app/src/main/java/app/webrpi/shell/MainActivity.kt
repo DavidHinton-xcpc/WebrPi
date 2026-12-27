@@ -49,7 +49,7 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 
-class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
+class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions, OpenWithSheet.Actions {
     // Some Android WebViews (older Chromium) cannot resolve CSS custom
     // properties (var(--x)) or color-mix(). The front end uses those for
     // border-color, so when they fail the border falls back to currentColor
@@ -331,6 +331,10 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         if (intent?.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false) == true) {
             intent.removeExtra(EXTRA_OPEN_DOWNLOADS)
             mainHandler.post { openDownloadsSheet() }
+        }
+        intent?.getStringExtra(EXTRA_OPEN_DOWNLOAD)?.let { id ->
+            intent.removeExtra(EXTRA_OPEN_DOWNLOAD)
+            mainHandler.post { openDownload(id) }
         }
         buildLayout()
         applySystemTheme()
@@ -859,8 +863,62 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         // (a filling ring, then a tick or a cross), and the list is behind it.
     }
 
-    /** Opens a finished download in whatever app handles its type. */
+    /**
+     * Shows the shell's own "open with" picker for a finished download.
+     *
+     * Not `startActivity(ACTION_VIEW)`: that hands the file to the system
+     * chooser, whose list is whatever registered the MIME type — mail clients
+     * and generic text viewers for markdown or Python, never the file
+     * manager (see [OpenWith]). The picker keeps those apps and puts the
+     * file manager on top.
+     */
     override fun open(entry: DownloadEntry) {
+        if (Downloads.of(this).fileFor(entry.id) == null) {
+            Toast.makeText(this, t("download_error_interrupted"), Toast.LENGTH_LONG).show()
+            return
+        }
+        OpenWithSheet(this, entry, this).show()
+    }
+
+    /** Copies the file to public Downloads and shows it in the file manager. */
+    override fun openInFileManager(entry: DownloadEntry) {
+        val downloads = Downloads.of(this)
+        val file = downloads.fileFor(entry.id)
+        if (file == null) {
+            Toast.makeText(this, t("download_error_interrupted"), Toast.LENGTH_LONG).show()
+            return
+        }
+        val mime = downloads.mimeType(entry.id)
+        // The copy runs off the main thread: a large attachment copied to
+        // public storage must not freeze the sheet that asked for it.
+        Thread({
+            val exported = try {
+                OpenWith.exportToDownloads(this, file, entry.name, mime)
+            } catch (_: java.io.IOException) {
+                null
+            } catch (_: java.lang.SecurityException) {
+                null
+            }
+            mainHandler.post {
+                if (exported == null) {
+                    Toast.makeText(this, t("open_with_export_failed"), Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                for (intent in OpenWith.showInFileManager(this, exported, mime)) {
+                    try {
+                        startActivity(intent)
+                        return@post
+                    } catch (_: ActivityNotFoundException) {
+                    } catch (_: java.lang.SecurityException) {
+                    }
+                }
+                Toast.makeText(this, t("open_with_file_manager_failed"), Toast.LENGTH_LONG).show()
+            }
+        }, "rpi-export-download").apply { isDaemon = true; start() }
+    }
+
+    /** Hands the private copy to one app the picker listed. */
+    override fun openWith(entry: DownloadEntry, target: OpenWith.Target.App) {
         val downloads = Downloads.of(this)
         if (downloads.fileFor(entry.id) == null) {
             Toast.makeText(this, t("download_error_interrupted"), Toast.LENGTH_LONG).show()
@@ -871,6 +929,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
             setDataAndType(uri, downloads.mimeType(entry.id))
             clipData = ClipData.newUri(contentResolver, entry.name, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            setClassName(target.info.activityInfo.packageName, target.info.activityInfo.name)
         }
         try {
             startActivity(intent)
@@ -922,7 +981,6 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
     // ---- SheetHost: what the bottom sheets ask of the activity --------------
 
     override val store: SiteStore get() = siteStore
-
 
     override fun sheetContext(): Context = this
 
@@ -1049,6 +1107,12 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         // Looking at the list is the acknowledgement the badge was waiting for.
         toolbarView.acknowledgeDownloads()
         DownloadsSheet(this, this).show()
+    }
+
+    /** The picker for one download, from a notification's "Open"; the list when it is gone. */
+    private fun openDownload(id: String) {
+        val entry = Downloads.of(this).list().firstOrNull { it.id == id && it.state == DownloadState.DONE }
+        if (entry == null) openDownloadsSheet() else open(entry)
     }
 
     /**
@@ -1206,6 +1270,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false)) openDownloadsSheet()
+        intent.getStringExtra(EXTRA_OPEN_DOWNLOAD)?.let { openDownload(it) }
         sessionExtra(intent)?.let { id ->
             val current = origin
             if (current != null && web?.url != null && OriginPolicy.isInternal(web?.url ?: "", current)) openSession(id)
@@ -1302,6 +1367,8 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions {
         const val EXTRA_OPEN_SESSION = "app.webrpi.shell.EXTRA_OPEN_SESSION"
         /** Set on the launch intent from a download notification: opens the list. */
         const val EXTRA_OPEN_DOWNLOADS = "app.webrpi.shell.EXTRA_OPEN_DOWNLOADS"
+        /** Set on the launch intent from a download notification's "Open": shows the picker for that download. */
+        const val EXTRA_OPEN_DOWNLOAD = "app.webrpi.shell.EXTRA_OPEN_DOWNLOAD"
         private val SESSION_ID = Regex("[A-Za-z0-9_-]{1,128}")
     }
 }

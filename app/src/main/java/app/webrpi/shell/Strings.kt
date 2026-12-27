@@ -114,6 +114,12 @@ object Strings {
         "download_error_http" to "站点返回 HTTP %d",
         "download_channel_name" to "文件下载",
         "download_channel_description" to "站点附件下载的进度和结果",
+        "open_with_title" to "打开方式",
+        "open_with_file_manager" to "文件管理",
+        "open_with_file_manager_hint" to "复制到「下载」并在文件管理中打开",
+        "open_with_file_manager_failed" to "无法在文件管理中打开此文件。",
+        "open_with_export_failed" to "无法复制到「下载」目录。",
+        "open_with_no_apps" to "没有其他可以打开此文件的应用。",
     )
     private val en = mapOf(
         "app_name" to "WebrPi",
@@ -216,6 +222,12 @@ object Strings {
         "download_error_http" to "the site answered HTTP %d",
         "download_channel_name" to "File downloads",
         "download_channel_description" to "Progress and results of site attachment downloads",
+        "open_with_title" to "Open with",
+        "open_with_file_manager" to "Files",
+        "open_with_file_manager_hint" to "Copy to Downloads and show in the file manager",
+        "open_with_file_manager_failed" to "This file could not be opened in the file manager.",
+        "open_with_export_failed" to "The file could not be copied to Downloads.",
+        "open_with_no_apps" to "No other app can open this file.",
     )
 
     operator fun get(language: String, key: String): String =
