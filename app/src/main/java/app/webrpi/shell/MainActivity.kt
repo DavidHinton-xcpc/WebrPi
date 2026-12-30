@@ -973,7 +973,16 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions, Op
             .setMessage(t("open_external_text", "${target.scheme}://${target.authority}") + warning)
             .setNegativeButton(t("cancel"), null)
             .setPositiveButton(t("open_external")) { _, _ ->
-                try { startActivity(Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                val view = Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE)
+                // HarmonyOS routes an implicit http(s) VIEW intent to its
+                // search app instead of the default browser; target the
+                // resolved default package explicitly (see ExternalBrowser).
+                // An unresolvable URL keeps the implicit path and its
+                // ActivityNotFoundException toast.
+                ExternalBrowser.packageName(view) {
+                    packageManager.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY)
+                }?.let(view::setPackage)
+                try { startActivity(view) }
                 catch (_: ActivityNotFoundException) { Toast.makeText(this, t("no_browser"), Toast.LENGTH_SHORT).show() }
             }.create().let(::showDialog)
     }
