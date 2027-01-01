@@ -27,6 +27,7 @@ uses-permission: name='android.permission.CHANGE_WIFI_STATE'
 uses-permission: name='android.permission.RECEIVE_BOOT_COMPLETED'
 uses-permission: name='android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
 uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'
+uses-permission: name='android.permission.READ_PHONE_STATE'
 uses-permission: name='android.permission.READ_EXTERNAL_STORAGE' maxSdkVersion='28'
 """
 SIGNATURE = f"Verifies\nSigner #1 certificate DN: CN=WebrPi Release\nSigner #1 certificate SHA-256 digest: {CERT}\n"
@@ -75,12 +76,17 @@ class PackageContract(unittest.TestCase):
     def test_rejects_missing_or_reordered_legacy_storage_permission(self):
         for text in (
             BADGING.replace("uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'\n", "")
+              .replace("uses-permission: name='android.permission.READ_PHONE_STATE'\n", "")
               .replace("uses-permission: name='android.permission.READ_EXTERNAL_STORAGE' maxSdkVersion='28'\n", ""),
             BADGING.replace("uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'",
                             "uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='29'"),
             BADGING.replace("uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'\n", "")
               .replace("uses-permission: name='android.permission.POST_NOTIFICATIONS'\n",
                        "uses-permission: name='android.permission.POST_NOTIFICATIONS'\nuses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'\n"),
+            # Auto-added permissions must stay beside the declaration that
+            # caused them; they are never a free-form allowlist.
+            BADGING.replace("uses-permission: name='android.permission.READ_PHONE_STATE'\n", ""),
+            BADGING.replace("uses-permission: name='android.permission.READ_EXTERNAL_STORAGE' maxSdkVersion='28'\n", ""),
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 apk.check_badging(text, "release", "0.1.1", 2)
