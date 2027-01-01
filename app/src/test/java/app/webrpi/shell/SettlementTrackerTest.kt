@@ -82,9 +82,9 @@ class SettlementTrackerTest {
         assertEquals(1, tracker.update(list(session("s", "ready", completed("run-2")))).size)
     }
 
-    @Test fun classifiesFailedOutcomesLikeTheFrontEnd() {
+    @Test fun classifiesExplicitErrorsAsFailedButNotEveryStoppedRun() {
         val tracker = SettlementTracker()
-        for (outcome in listOf("failed", "error", "interrupted", "aborted", "stopped")) {
+        for (outcome in listOf("failed", "error")) {
             tracker.reset()
             tracker.update(list(session("s", "running")))
             val settled = """{"outcome":"$outcome","runId":"r-$outcome","error":"boom"}"""
@@ -92,9 +92,25 @@ class SettlementTrackerTest {
             assertTrue(outcome, event.failed)
             assertEquals("boom", event.error)
         }
+        // A normal completion: an interrupted/aborted/stopped/declined run-end
+        // code with no error is a finished task, not a notification failure.
+        for (outcome in listOf("completed", "interrupted", "aborted", "stopped", "declined", "settled")) {
+            tracker.reset()
+            tracker.update(list(session("s", "running")))
+            val settled = """{"outcome":"$outcome","runId":"r-$outcome","error":null}"""
+            val event = tracker.update(list(session("s", "ready", settled))).single()
+            assertFalse(outcome, event.failed)
+        }
+        // Even an aborted outcome with an explicit error is an abnormal end.
         tracker.reset()
         tracker.update(list(session("s", "running")))
-        assertFalse(tracker.update(list(session("s", "ready", completed("ok")))).single().failed)
+        val errored = """{"outcome":"aborted","runId":"r-err","error":"provider crashed"}"""
+        assertTrue(tracker.update(list(session("s", "ready", errored))).single().failed)
+        // And an outcome with a blank error still counts as finished.
+        tracker.reset()
+        tracker.update(list(session("s", "running")))
+        val blankError = """{"outcome":"interrupted","runId":"r-blank","error":"  "}"""
+        assertFalse(tracker.update(list(session("s", "ready", blankError))).single().failed)
     }
 
     @Test fun aRunPausedOnAQuestionIsAttentionNotCompletion() {
@@ -118,7 +134,7 @@ class SettlementTrackerTest {
         assertTrue(tracker.update(list(session("s", "awaiting_input"))).isEmpty())
     }
 
-    @Test fun aRunInterruptedWithResumePendingCountsAsInterrupted() {
+    @Test fun aRunWithPendingResumeIsStillAnAbnormalInterruption() {
         val tracker = SettlementTracker()
         tracker.update(list(session("s", "running")))
         val settled = """{"outcome":"interrupted","pendingResume":true,"runId":"r"}"""
@@ -208,6 +224,12 @@ class SettlementTrackerTest {
         tracker.update(list(session("s", "ready", completed("run-1", "first"), endedAt = 1_000)))
         // Same end time, the settlement object merely filled in afterwards.
         assertTrue(tracker.update(list(session("s", "offline", completed("run-1", "first"), endedAt = 1_000))).isEmpty())
+        // A settled run whose node reported a non-error wrong-API outcome
+        // (e.g. a drawing that completed with `outcome="interrupted"`) is
+        // still an ended task, not an announcement of a new run.
+        tracker.reset()
+        tracker.update(list(session("t", "ready", """{"outcome":"interrupted","runId":"r-old"}""", endedAt = 5_000)))
+        assertTrue(tracker.update(list(session("t", "ready", """{"outcome":"interrupted","runId":"r-old"}""", endedAt = 5_000))).isEmpty())
     }
 
     @Test fun aRunSeenForTheFirstTimeAlreadyEndedIsNotReplayed() {
