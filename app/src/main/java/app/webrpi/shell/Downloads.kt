@@ -155,7 +155,6 @@ class Downloads private constructor(context: Context) {
             items.remove(id)
         }
         deleteFiles(removed ?: return)
-        notifications.clear(id)
         persist()
         notifyListeners()
     }
@@ -503,6 +502,9 @@ class Downloads private constructor(context: Context) {
         File(directory, entry.id).delete()
         partFile(entry.id).delete()
         synchronized(lock) { notifiedAt.remove(entry.id) }
+        // An evicted entry can still carry a settled notification with open /
+        // share actions bound to this now-deleted private file.
+        notifications.clear(entry.id)
     }
 
     private fun partFile(id: String) = File(directory, id + PART_SUFFIX)
