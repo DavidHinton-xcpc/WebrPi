@@ -78,6 +78,8 @@ internal object DownloadStore {
             append("\"state\":").append(quote(entry.state.key)).append(',')
             append("\"error\":").append(quote(entry.error)).append(',')
             append("\"origin\":").append(quote(entry.origin)).append(',')
+            append("\"disposition\":").append(quote(entry.disposition)).append(',')
+            append("\"userAgent\":").append(quote(entry.userAgent)).append(',')
             append("\"createdAt\":").append(entry.createdAt)
             append('}')
         }
@@ -101,6 +103,8 @@ internal object DownloadStore {
                 error = element.string("error").orEmpty(),
                 createdAt = element.number("createdAt")?.toLong() ?: 0L,
                 origin = element.string("origin").orEmpty(),
+                disposition = element.string("disposition").orEmpty(),
+                userAgent = element.string("userAgent").orEmpty(),
             )
         } ?: emptyList()
     }
