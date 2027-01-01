@@ -119,6 +119,7 @@ object Strings {
         "open_with_file_manager_hint" to "复制到「下载」并在文件管理中打开",
         "open_with_file_manager_failed" to "无法在文件管理中打开此文件。",
         "open_with_export_failed" to "无法复制到「下载」目录。",
+        "open_with_storage_permission" to "需要允许存储权限，才能复制到「下载」目录。",
         "open_with_no_apps" to "没有其他可以打开此文件的应用。",
     )
     private val en = mapOf(
@@ -227,6 +228,7 @@ object Strings {
         "open_with_file_manager_hint" to "Copy to Downloads and show in the file manager",
         "open_with_file_manager_failed" to "This file could not be opened in the file manager.",
         "open_with_export_failed" to "The file could not be copied to Downloads.",
+        "open_with_storage_permission" to "Allow storage access to copy the file to Downloads.",
         "open_with_no_apps" to "No other app can open this file.",
     )
 

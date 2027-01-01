@@ -38,6 +38,10 @@ APPLICATION_ID = "app.webrpi.shell"
 # RECEIVE_BOOT_COMPLETED: restarts the watch after a reboot or an app update.
 # REQUEST_IGNORE_BATTERY_OPTIMIZATIONS: lets the settings sheet ask for the
 # battery-optimization exemption through the system dialog.
+# WRITE_EXTERNAL_STORAGE (maxSdkVersion 28): copying an exported download to
+# shared public Downloads on Android 8-9 needs this runtime permission; Q+
+# uses MediaStore.Downloads without it. aapt prints it in the manifest's
+# position and appends READ_EXTERNAL_STORAGE maxSdkVersion='28' at the end.
 PERMISSIONS = [
     "android.permission.INTERNET",
     "android.permission.RECORD_AUDIO",
@@ -54,6 +58,18 @@ PERMISSIONS = [
     "android.permission.RECEIVE_BOOT_COMPLETED",
     "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
 ]
+# Permissions whose badging entry carries an explicit maxSdkVersion. aapt
+# prints them as `uses-permission: name='...' maxSdkVersion='N'` and adds
+# READ_EXTERNAL_STORAGE at the end of the badging list when WRITE_EXTERNAL_STORAGE
+# is capped with maxSdkVersion.
+MAX_SDK_PERMISSIONS = {
+    "android.permission.WRITE_EXTERNAL_STORAGE": 28,
+}
+# The READ permission aapt appends to badging when a maxSdkVersion-scoped
+# WRITE_EXTERNAL_STORAGE is present; it is not declared in the manifest.
+AUTO_ADDED_PERMISSIONS = {
+    "android.permission.READ_EXTERNAL_STORAGE": "28",
+}
 
 
 def version(root: Path = ROOT) -> tuple[str, int]:
@@ -75,11 +91,18 @@ def check_badging(text: str, variant: str, name: str, code: int) -> None:
         raise ValueError("APK application identity or version mismatch")
     if not re.search(r"^sdkVersion:'26'$", text, re.M) or not re.search(r"^targetSdkVersion:'35'$", text, re.M):
         raise ValueError("Unexpected Android SDK contract")
-    # Order is part of the contract, and so is the declaration form: an APK
-    # that declares anything else, or scopes a permission to an SDK range with
+    # Exact declaration form, including maxSdkVersion where the manifest
+    # scopes a permission to old Android releases. An APK that declares
+    # anything else, or scopes a permission to an SDK range with
     # uses-permission-sdk-N (silently absent below that API level), is rejected.
-    permissions = re.findall(r"^uses-permission: name='([^']+)'", text, re.M)
-    if permissions != PERMISSIONS or re.search(r"^uses-permission-sdk-\d+:", text, re.M):
+    # Exactly the permissions a manifest-declared WRITE_EXTERNAL_STORAGE
+    # (maxSdkVersion 28) produces in aapt badging: WRITE in the manifest's
+    # position and the implied READ_EXTERNAL_STORAGE appended at the end.
+    declared = re.findall(r"^uses-permission: name='([^']+)'(?: maxSdkVersion='(\d+)')?$", text, re.M)
+    expected = [(name, "") for name in PERMISSIONS]
+    expected.insert(3, ("android.permission.WRITE_EXTERNAL_STORAGE", "28"))
+    expected.append(("android.permission.READ_EXTERNAL_STORAGE", "28"))
+    if declared != expected or re.search(r"^uses-permission-sdk-\d+:", text, re.M):
         raise ValueError("Unexpected APK permissions")
     debuggable = bool(re.search(r"^application-debuggable$", text, re.M))
     if debuggable != (variant == "debug"):

@@ -15,6 +15,7 @@ targetSdkVersion:'35'
 uses-permission: name='android.permission.INTERNET'
 uses-permission: name='android.permission.RECORD_AUDIO'
 uses-permission: name='android.permission.MODIFY_AUDIO_SETTINGS'
+uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'
 uses-permission: name='android.permission.POST_NOTIFICATIONS'
 uses-permission: name='android.permission.FOREGROUND_SERVICE'
 uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
@@ -26,6 +27,7 @@ uses-permission: name='android.permission.ACCESS_WIFI_STATE'
 uses-permission: name='android.permission.CHANGE_WIFI_STATE'
 uses-permission: name='android.permission.RECEIVE_BOOT_COMPLETED'
 uses-permission: name='android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
+uses-permission: name='android.permission.READ_EXTERNAL_STORAGE' maxSdkVersion='28'
 """
 SIGNATURE = f"Verifies\nSigner #1 certificate DN: CN=WebrPi Release\nSigner #1 certificate SHA-256 digest: {CERT}\n"
 
@@ -66,6 +68,21 @@ class PackageContract(unittest.TestCase):
             BADGING.replace("uses-permission: name='android.permission.MODIFY_AUDIO_SETTINGS'\n", "")
               .replace("uses-permission: name='android.permission.POST_NOTIFICATIONS'\n",
                        "uses-permission: name='android.permission.POST_NOTIFICATIONS'\nuses-permission: name='android.permission.MODIFY_AUDIO_SETTINGS'\n"),
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                apk.check_badging(text, "release", "0.1.1", 2)
+
+    def test_rejects_missing_or_reordered_legacy_storage_permission(self):
+        for text in (
+            BADGING.replace("uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'\n", ""),
+            BADGING.replace("uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'",
+                            "uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='29'"),
+            # maxSdkVersion must be exactly 28 on the implied READ permission.
+            BADGING.replace("uses-permission: name='android.permission.READ_EXTERNAL_STORAGE' maxSdkVersion='28'",
+                            "uses-permission: name='android.permission.READ_EXTERNAL_STORAGE' maxSdkVersion='29'"),
+            BADGING.replace("uses-permission: name='android.permission.READ_EXTERNAL_STORAGE' maxSdkVersion='28'\n", "")
+              .replace("uses-permission: name='android.permission.POST_NOTIFICATIONS'\n",
+                       "uses-permission: name='android.permission.POST_NOTIFICATIONS'\nuses-permission: name='android.permission.READ_EXTERNAL_STORAGE' maxSdkVersion='28'\n"),
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 apk.check_badging(text, "release", "0.1.1", 2)

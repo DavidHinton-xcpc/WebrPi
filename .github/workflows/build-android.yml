@@ -84,6 +84,7 @@ jobs:
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Test and build debug and explicitly unsigned release
         run: |
+          set -euo pipefail
           python -m unittest discover -s tools -p 'test_*.py' -v
           ./gradlew --no-daemon -PallowUnsignedRelease=true testDebugUnitTest lintDebug lintRelease assembleDebug assembleRelease
           python tools/package_apk.py package --variant debug --output dist/check

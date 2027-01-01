@@ -9,6 +9,12 @@
          permission; without it Chromium fails with NotReadableError:
          Could not start audio source even though RECORD_AUDIO is granted. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Android 8-9 (API 26-28) only: copying an exported download to the
+         shared Downloads directory needs WRITE_EXTERNAL_STORAGE before Q.
+         Q+ uses MediaStore.Downloads with no storage permission. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
     <!-- Session settlement alerts in the notification shade. POST_NOTIFICATIONS
          is a runtime permission on Android 13+ and granted at install before
          that. -->
