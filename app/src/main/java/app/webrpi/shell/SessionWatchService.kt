@@ -160,6 +160,7 @@ class SessionWatchService : Service() {
      */
     private fun acquireSilentPlayback() {
         if (silent != null || Build.VERSION.SDK_INT < 34) return
+        var track: AudioTrack? = null
         try {
             val frames = SAMPLE_RATE
             val bufferBytes = frames * 2 // mono 16-bit PCM
@@ -172,7 +173,7 @@ class SessionWatchService : Service() {
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .setSampleRate(SAMPLE_RATE)
                 .build()
-            val track = if (Build.VERSION.SDK_INT >= 26) {
+            val created = if (Build.VERSION.SDK_INT >= 26) {
                 AudioTrack.Builder()
                     .setAudioAttributes(attributes)
                     .setAudioFormat(format)
@@ -183,13 +184,28 @@ class SessionWatchService : Service() {
                 @Suppress("DEPRECATION")
                 AudioTrack(attributes, format, bufferBytes, AudioTrack.MODE_STATIC, 0)
             }
+            track = created
             val silence = ShortArray(frames)
-            track.write(silence, 0, silence.size)
-            track.setLoopPoints(0, frames, -1)
-            track.play()
-            silent = track
+            created.write(silence, 0, silence.size)
+            created.setLoopPoints(0, frames, -1)
+            created.play()
+            silent = created
+            track = null
         } catch (error: Throwable) {
             Log.w(TAG, "silent playback unavailable: ${error.javaClass.simpleName}")
+        } finally {
+            // A track built before write/loop/play failed was never handed to
+            // `silent`, so release it here instead of leaking native state.
+            track?.let { abandon ->
+                try {
+                    abandon.stop()
+                } catch (_: IllegalStateException) {
+                }
+                try {
+                    abandon.release()
+                } catch (_: RuntimeException) {
+                }
+            }
         }
     }
 
