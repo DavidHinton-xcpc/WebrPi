@@ -26,6 +26,7 @@ uses-permission: name='android.permission.ACCESS_WIFI_STATE'
 uses-permission: name='android.permission.CHANGE_WIFI_STATE'
 uses-permission: name='android.permission.RECEIVE_BOOT_COMPLETED'
 uses-permission: name='android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
+uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE'
 """
 SIGNATURE = f"Verifies\nSigner #1 certificate DN: CN=WebrPi Release\nSigner #1 certificate SHA-256 digest: {CERT}\n"
 
@@ -66,6 +67,16 @@ class PackageContract(unittest.TestCase):
             BADGING.replace("uses-permission: name='android.permission.MODIFY_AUDIO_SETTINGS'\n", "")
               .replace("uses-permission: name='android.permission.POST_NOTIFICATIONS'\n",
                        "uses-permission: name='android.permission.POST_NOTIFICATIONS'\nuses-permission: name='android.permission.MODIFY_AUDIO_SETTINGS'\n"),
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                apk.check_badging(text, "release", "0.1.1", 2)
+
+    def test_rejects_missing_or_reordered_legacy_storage_permission(self):
+        for text in (
+            BADGING.replace("uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE'\n", ""),
+            BADGING.replace("uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE'\n", "")
+              .replace("uses-permission: name='android.permission.POST_NOTIFICATIONS'\n",
+                       "uses-permission: name='android.permission.POST_NOTIFICATIONS'\nuses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE'\n"),
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 apk.check_badging(text, "release", "0.1.1", 2)

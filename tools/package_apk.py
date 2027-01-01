@@ -38,6 +38,9 @@ APPLICATION_ID = "app.webrpi.shell"
 # RECEIVE_BOOT_COMPLETED: restarts the watch after a reboot or an app update.
 # REQUEST_IGNORE_BATTERY_OPTIMIZATIONS: lets the settings sheet ask for the
 # battery-optimization exemption through the system dialog.
+# WRITE_EXTERNAL_STORAGE (maxSdkVersion 28): copying an exported download to
+# shared public Downloads on Android 8-9 needs this runtime permission; Q+
+# uses MediaStore.Downloads without it.
 PERMISSIONS = [
     "android.permission.INTERNET",
     "android.permission.RECORD_AUDIO",
@@ -53,6 +56,7 @@ PERMISSIONS = [
     "android.permission.CHANGE_WIFI_STATE",
     "android.permission.RECEIVE_BOOT_COMPLETED",
     "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+    "android.permission.WRITE_EXTERNAL_STORAGE",
 ]
 
 
