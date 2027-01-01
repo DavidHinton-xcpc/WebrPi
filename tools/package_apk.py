@@ -40,8 +40,8 @@ APPLICATION_ID = "app.webrpi.shell"
 # battery-optimization exemption through the system dialog.
 # WRITE_EXTERNAL_STORAGE (maxSdkVersion 28): copying an exported download to
 # shared public Downloads on Android 8-9 needs this runtime permission; Q+
-# uses MediaStore.Downloads without it. aapt also prints the matching
-# READ_EXTERNAL_STORAGE maxSdkVersion='28' line beside it.
+# uses MediaStore.Downloads without it. aapt prints it in the manifest's
+# position and appends READ_EXTERNAL_STORAGE maxSdkVersion='28' at the end.
 PERMISSIONS = [
     "android.permission.INTERNET",
     "android.permission.RECORD_AUDIO",
@@ -57,16 +57,16 @@ PERMISSIONS = [
     "android.permission.CHANGE_WIFI_STATE",
     "android.permission.RECEIVE_BOOT_COMPLETED",
     "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
-    "android.permission.WRITE_EXTERNAL_STORAGE",
 ]
 # Permissions whose badging entry carries an explicit maxSdkVersion. aapt
 # prints them as `uses-permission: name='...' maxSdkVersion='N'` and adds
-# READ_EXTERNAL_STORAGE beside WRITE_EXTERNAL_STORAGE with the same cap.
+# READ_EXTERNAL_STORAGE at the end of the badging list when WRITE_EXTERNAL_STORAGE
+# is capped with maxSdkVersion.
 MAX_SDK_PERMISSIONS = {
     "android.permission.WRITE_EXTERNAL_STORAGE": 28,
 }
-# Some engineered device images auto-add these beside a maxSdkVersion-scoped
-# permission; accept only that exact scoped form, in the position aapt prints.
+# The READ permission aapt appends to badging when a maxSdkVersion-scoped
+# WRITE_EXTERNAL_STORAGE is present; it is not declared in the manifest.
 AUTO_ADDED_PERMISSIONS = {
     "android.permission.READ_EXTERNAL_STORAGE": "28",
 }
@@ -95,19 +95,13 @@ def check_badging(text: str, variant: str, name: str, code: int) -> None:
     # scopes a permission to old Android releases. An APK that declares
     # anything else, or scopes a permission to an SDK range with
     # uses-permission-sdk-N (silently absent below that API level), is rejected.
+    # Exactly the permissions a manifest-declared WRITE_EXTERNAL_STORAGE
+    # (maxSdkVersion 28) produces in aapt badging: WRITE in the manifest's
+    # position and the implied READ_EXTERNAL_STORAGE appended at the end.
     declared = re.findall(r"^uses-permission: name='([^']+)'(?: maxSdkVersion='(\d+)')?$", text, re.M)
-    allowed = dict(MAX_SDK_PERMISSIONS)
-    allowed.update(AUTO_ADDED_PERMISSIONS)
-    # aapt always prints auto-added permissions immediately after the
-    # declaration that caused them; enforce that instead of accepting them
-    # in arbitrary positions.
-    expected = []
-    for name in PERMISSIONS:
-        cap = MAX_SDK_PERMISSIONS.get(name)
-        expected.append((name, str(cap) if cap else ""))
-        if name == "android.permission.WRITE_EXTERNAL_STORAGE":
-            for auto, auto_cap in AUTO_ADDED_PERMISSIONS.items():
-                expected.append((auto, auto_cap))
+    expected = [(name, "") for name in PERMISSIONS]
+    expected.insert(3, ("android.permission.WRITE_EXTERNAL_STORAGE", ""))
+    expected.append(("android.permission.READ_EXTERNAL_STORAGE", "28"))
     if declared != expected or re.search(r"^uses-permission-sdk-\d+:", text, re.M):
         raise ValueError("Unexpected APK permissions")
     debuggable = bool(re.search(r"^application-debuggable$", text, re.M))
