@@ -87,8 +87,6 @@ jobs:
           set -euo pipefail
           python -m unittest discover -s tools -p 'test_*.py' -v
           ./gradlew --no-daemon -PallowUnsignedRelease=true testDebugUnitTest lintDebug lintRelease assembleDebug assembleRelease
-          echo "Badging of the debug APK:"
-          "$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep '^uses-permission:' || true
           python tools/package_apk.py package --variant debug --output dist/check
           python tools/package_apk.py package --variant unsigned-release --output dist/check
       - uses: actions/upload-artifact@v4

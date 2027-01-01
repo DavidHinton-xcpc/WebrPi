@@ -68,7 +68,6 @@ MAX_SDK_PERMISSIONS = {
 # Some engineered device images auto-add these beside a maxSdkVersion-scoped
 # permission; accept only that exact scoped form, in the position aapt prints.
 AUTO_ADDED_PERMISSIONS = {
-    "android.permission.READ_PHONE_STATE": "",
     "android.permission.READ_EXTERNAL_STORAGE": "28",
 }
 
