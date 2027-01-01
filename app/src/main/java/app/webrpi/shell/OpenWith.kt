@@ -111,7 +111,8 @@ object OpenWith {
      * file manager can show it, and returns the URI the copy was written
      * through. On Android 10+ that is a row in `MediaStore.Downloads`; on
      * older releases it is a file in the shared Downloads directory, which
-     * needs no permission.
+     * on API 26-28 requires WRITE_EXTERNAL_STORAGE (requested by MainActivity
+     * before the export starts).
      *
      * A copy the shell made earlier under the same name is replaced instead
      * of joined by "name (1).ext": the row is "show this file", not "keep a

@@ -297,6 +297,9 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions, Op
         val request: PermissionRequest,
         val expectedUrl: String?,
     )
+    /** Export to public Downloads requested while the legacy storage
+     *  permission was being asked for. */
+    private var pendingDownloadsExport: DownloadEntry? = null
     private val preferences by lazy { getSharedPreferences(SiteStore.PREFERENCES, MODE_PRIVATE) }
     private var backCallback: OnBackInvokedCallback? = null
     private val dialogs = mutableSetOf<Dialog>()
@@ -727,6 +730,18 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions, Op
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == STORAGE_REQUEST) {
+            val pending = pendingDownloadsExport
+            pendingDownloadsExport = null
+            if (pending != null) {
+                if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+                    exportAndShowInFileManager(pending)
+                } else {
+                    Toast.makeText(this, t("open_with_export_failed"), Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         if (requestCode != AUDIO_REQUEST) return
         val pending = pendingAudioPermission
         pendingAudioPermission = null
@@ -882,6 +897,17 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions, Op
 
     /** Copies the file to public Downloads and shows it in the file manager. */
     override fun openInFileManager(entry: DownloadEntry) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            pendingDownloadsExport = entry
+            Toast.makeText(this, t("open_with_storage_permission"), Toast.LENGTH_LONG).show()
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), STORAGE_REQUEST)
+            return
+        }
+        exportAndShowInFileManager(entry)
+    }
+
+    private fun exportAndShowInFileManager(entry: DownloadEntry) {
         val downloads = Downloads.of(this)
         val file = downloads.fileFor(entry.id)
         if (file == null) {
@@ -1370,6 +1396,7 @@ class MainActivity : Activity(), ToolbarActions, SheetHost, DownloadsActions, Op
         private const val SIGN_IN_COOLDOWN_MS = 5_000L
         private const val NOTIFICATION_REQUEST = 702
         private const val AUDIO_REQUEST = 703
+        private const val STORAGE_REQUEST = 704
         private const val NOTIFICATION_ASKED = "notification_asked"
         private const val NOTIFICATION_REMINDER = "notification_reminder"
         /** Set on the launch intent to open a specific session. */
