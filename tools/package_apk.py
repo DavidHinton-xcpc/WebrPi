@@ -100,7 +100,7 @@ def check_badging(text: str, variant: str, name: str, code: int) -> None:
     # position and the implied READ_EXTERNAL_STORAGE appended at the end.
     declared = re.findall(r"^uses-permission: name='([^']+)'(?: maxSdkVersion='(\d+)')?$", text, re.M)
     expected = [(name, "") for name in PERMISSIONS]
-    expected.insert(3, ("android.permission.WRITE_EXTERNAL_STORAGE", ""))
+    expected.insert(3, ("android.permission.WRITE_EXTERNAL_STORAGE", "28"))
     expected.append(("android.permission.READ_EXTERNAL_STORAGE", "28"))
     if declared != expected or re.search(r"^uses-permission-sdk-\d+:", text, re.M):
         raise ValueError("Unexpected APK permissions")
