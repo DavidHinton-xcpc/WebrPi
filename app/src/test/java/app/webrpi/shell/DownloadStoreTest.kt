@@ -16,6 +16,8 @@ class DownloadStoreTest {
             state = DownloadState.RUNNING,
             error = "",
             createdAt = 1_700_000_000_000L,
+            disposition = "attachment; filename=\"report-zh.pdf\"",
+            userAgent = "WebrPi/0.2.50 (Linux; Android 14)",
             origin = "https://workspace.example",
         ),
         DownloadEntry(
@@ -28,6 +30,8 @@ class DownloadStoreTest {
             state = DownloadState.DONE,
             error = "",
             createdAt = 1_700_000_000_500L,
+            disposition = "attachment; filename*=UTF-8''%E9%A2%84%E7%AE%97.txt",
+            userAgent = "Mozilla/5.0 (Linux; Android 14)",
             origin = "https://workspace.example/local",
         ),
     )
