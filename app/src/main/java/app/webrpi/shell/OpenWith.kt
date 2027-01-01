@@ -138,8 +138,14 @@ object OpenWith {
             try {
                 write(resolver.openOutputStream(inserted) ?: throw IOException("open"), source)
                 resolver.update(inserted, android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            } catch (error: IOException) {
-                resolver.delete(inserted, null, null)
+            } catch (error: Throwable) {
+                // A runtime exception from ContentResolver must roll back the
+                // pending row too, or it stays orphaned in MediaStore.
+                try {
+                    resolver.delete(inserted, null, null)
+                } catch (_: Throwable) {
+                    // Keep the original failure as the cause.
+                }
                 throw error
             }
             return inserted
