@@ -1,18 +1,26 @@
 package app.webrpi.shell
 
 /**
- * Decides which session runs deserve a notification. Pure logic so the rules
- * are unit-tested on the JVM instead of by installing builds on a phone.
+ * Decides which session runs deserve a notification and whether they ended
+ * normally. Pure logic so the rules are unit-tested on the JVM instead of by
+ * installing builds on a phone.
  *
- * The node lists every session with a `status`, the time its last turn ended
- * (`lastTurnEndedAt`, a millisecond timestamp, absent until one has), and the
- * last `agent_settled` event in `latestSettlement` once a run has settled.
- *
- * A run's end is announced when both of these hold:
+ * A run is announced when both of these hold:
  *
  *  1. The run ended after the watcher started: the session was seen on a run
  *     (active, or with an older end time), and its end time is new since.
  *  2. That end has not been announced yet.
+ *
+ * The node's `latestSettlement.outcome` describes how the run ended, not
+ * whether the task succeeded. A drawing task, for instance, can finish
+ * normally while the harness settles its run as `aborted` or `interrupted`
+ * (including when the user stops a run or a host is retired). Treating every
+ * such outcome as a failure produced "任务中断" for normal completions.
+ * Only explicit error evidence — `failed`, `error`, `pendingResume`, or a
+ * non-empty `error` string — counts as an abnormal interruption. A user
+ * cancel with no error is a normal ending, matching the front end's
+ * `sessionIssue` badge rule. `awaiting_input` is a separate, non-terminal
+ * "needs attention" pause.
  *
  * Relying on the end time rather than on catching the session in the act of
  * being `running` is what makes short runs and sleeps safe: a run that begins
@@ -27,10 +35,6 @@ package app.webrpi.shell
  *  - nearly every session reads `offline` once its agent process has exited,
  *     which is the normal end of a run and not a failure;
  *  - a session can be missing from one list and present in the next.
- *
- * A run that stops in `awaiting_input` has not ended: it is waiting for the
- * user, and is announced the first time it is seen in that state so it can be
- * surfaced as "needs attention" rather than as finished.
  */
 class SettlementTracker {
     class Settlement(
@@ -43,8 +47,15 @@ class SettlementTracker {
         /** The run is paused on a question or approval, not ended. */
         val awaitingInput: Boolean,
     ) {
-        /** Same outcomes the front end treats as a failed run. */
-        val failed: Boolean get() = awaitingInput || pendingResume || outcome in FAILED_OUTCOMES
+        /**
+         * Explicit error evidence only. `aborted`, `stopped`, `declined` and
+         * similar run-end codes can accompany a normal completion (a user
+         * stopping a finished drawing, a harness closing a host); they are
+         * not failures without `failed`/`error`, `pendingResume`, or an error
+         * message.
+         */
+        val failed: Boolean get() = awaitingInput || pendingResume ||
+            outcome in FAILED_OUTCOMES || error.isNotBlank()
     }
 
     /** What is remembered about a session between two reads. */
@@ -216,7 +227,7 @@ class SettlementTracker {
     companion object {
         const val AWAITING_INPUT = "awaiting_input"
         val ACTIVE_STATUSES = setOf("running", "starting", AWAITING_INPUT)
-        val FAILED_OUTCOMES = setOf("failed", "error", "interrupted", "aborted", "stopped")
+        val FAILED_OUTCOMES = setOf("failed", "error")
         /** Tolerance for clock differences between the phone and the node. */
         private const val CLOCK_SKEW_MS = 5 * 60_000L
     }
